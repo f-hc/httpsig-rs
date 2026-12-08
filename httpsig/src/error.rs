@@ -22,6 +22,9 @@ pub enum HttpSigError {
   /// Invalid Signature
   #[error("Invalid Signature: {0}")]
   InvalidSignature(String),
+  /// Signing error
+  #[error("Failed to sign: {0}")]
+  SignError(String),
 
   /* ----- Component errors ----- */
   /// Failed to parse structured field value

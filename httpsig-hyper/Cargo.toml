@@ -16,6 +16,7 @@ rust-version.workspace = true
 default = ["blocking"]
 blocking = ["futures/executor"]
 rsa-signature = ["httpsig/rsa-signature"]
+mldsa-signature = ["httpsig/mldsa-signature"]
 
 
 [dependencies]

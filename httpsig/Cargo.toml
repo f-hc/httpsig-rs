@@ -13,8 +13,9 @@ rust-version.workspace = true
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [features]
-default = []
+default = ["mldsa-signature"]
 rsa-signature = ["rsa"]
+mldsa-signature = ["dep:ml-dsa"]
 
 [dependencies]
 thiserror = { version = "2.0.18" }
@@ -51,6 +52,13 @@ rsa = { version = "0.10.0-rc.15", default-features = false, optional = true, fea
   "sha2",
 ] }
 
+# ml-dsa is enabled by default via the mldsa-signature feature
+ml-dsa = { version = "0.1.2", default-features = false, optional = true, features = [
+  "alloc",
+  "pkcs8",
+  "rand_core",
+] }
+
 # encoding
 base64 = { version = "0.22.1" }
 
@@ -59,3 +67,5 @@ sfv = { version = "0.14.0" }
 
 [dev-dependencies]
 rand-085 = { package = "rand", version = "0.8.5" } # testing only
+hex = { version = "0.4.3" } # testing only
+serde_json = { version = "1.0.145" } # testing only

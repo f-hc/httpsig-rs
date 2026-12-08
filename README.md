@@ -16,8 +16,32 @@ This crates provides a basic library [httpsig](./httpsig) and [its extension](./
 - [x] ECDSA-P384 using SHA-384
 - [x] RSASSA-PSS using SHA-512
 - [x] RSASSA-PKCS1-v1_5 using SHA-256
+- [x] ML-DSA-44, ML-DSA-65, and ML-DSA-87 (FIPS 204, [C2SP httpsig-pq v1.0.1](https://c2sp.org/httpsig-pq@v1.0.1))
 
 At this point, **RSA signature is non-default** due to [the problem related to the non-constant time operation](https://github.com/RustCrypto/RSA/issues/19), i.e., [Marvin Attack](https://people.redhat.com/~hkario/marvin/). If you want to use RSA signature, please enable the `rsa-signature` feature flag in your `Cargo.toml`.
+
+ML-DSA support is enabled by default through the `mldsa-signature` feature and requires Rust 1.87 or later. To build without it, disable default features:
+
+```toml
+[dependencies]
+httpsig = { version = "0.0.24", default-features = false }
+```
+
+### ML-DSA notes
+
+- The `alg` values are `ml-dsa-44`, `ml-dsa-65`, and `ml-dsa-87`, as defined by C2SP `httpsig-pq`.
+- Signing uses the FIPS 204 **hedged (randomized)** variant by default, as recommended for production. Deterministic signing is available for reproducible vectors and tests:
+  ```rust
+  use httpsig::prelude::*;
+
+  let sk = SecretKey::from_pem(&AlgorithmName::MlDsa65, SECRET_KEY_STRING)?
+    .with_mldsa_signing_mode(MlDsaSigningMode::Deterministic);
+  ```
+  Both variants produce signatures that verify identically; the `alg` value is the same.
+- Private keys supplied to `SecretKey::from_bytes`/`from_der`/`from_pem` must be the 32-byte FIPS 204 seed `Ks`. PKCS#8 input must use the seed-only `[0]` form from RFC 9881. OpenSSL's default expanded-key PKCS#8 output is rejected; use `-provparam ml-dsa.output_formats=seed-only` when exporting.
+- Public keys supplied to `PublicKey::from_bytes` are the raw `pkEncode` bytes (1312, 1952, or 2592 bytes). `PublicKey::from_pem` accepts RFC 9881 SubjectPublicKeyInfo PEM for the corresponding ML-DSA OID.
+- The key ID follows this crate's existing convention: base64(SHA-256(raw `pkEncode` bytes)).
+- The `ml-dsa` RustCrypto implementation has not been independently audited. Review its security status before using it in production.
 
 ## Usage of Extension for `hyper` (`httpsig-hyper`)
 

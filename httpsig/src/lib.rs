@@ -26,6 +26,8 @@ pub mod prelude {
     signature_base::{HttpSignature, HttpSignatureBase, HttpSignatureHeaders, HttpSignatureHeadersMap},
     signature_params::HttpSignatureParams,
   };
+  #[cfg(feature = "mldsa-signature")]
+  pub use crate::crypto::MlDsaSigningMode;
 }
 
 /* ----------------------------------------------------------------- */

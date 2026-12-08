@@ -17,6 +17,27 @@ pub enum AlgorithmName {
   RsaV1_5Sha256,
   #[cfg(feature = "rsa-signature")]
   RsaPssSha512,
+  #[cfg(feature = "mldsa-signature")]
+  MlDsa44,
+  #[cfg(feature = "mldsa-signature")]
+  MlDsa65,
+  #[cfg(feature = "mldsa-signature")]
+  MlDsa87,
+}
+
+#[cfg(feature = "mldsa-signature")]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// ML-DSA signing mode.
+///
+/// Both modes produce signatures that verify identically. Randomized (hedged)
+/// signing is the FIPS 204 default and is recommended for production use.
+/// Deterministic signing is useful for reproducible signatures and test vectors.
+pub enum MlDsaSigningMode {
+  /// Use a fresh random value for the FIPS 204 `rnd` input.
+  #[default]
+  Randomized,
+  /// Use the deterministic FIPS 204 variant (`rnd` is all zeros).
+  Deterministic,
 }
 
 impl AlgorithmName {
@@ -30,6 +51,12 @@ impl AlgorithmName {
       AlgorithmName::RsaV1_5Sha256 => "rsa-v1_5-sha256",
       #[cfg(feature = "rsa-signature")]
       AlgorithmName::RsaPssSha512 => "rsa-pss-sha512",
+      #[cfg(feature = "mldsa-signature")]
+      AlgorithmName::MlDsa44 => "ml-dsa-44",
+      #[cfg(feature = "mldsa-signature")]
+      AlgorithmName::MlDsa65 => "ml-dsa-65",
+      #[cfg(feature = "mldsa-signature")]
+      AlgorithmName::MlDsa87 => "ml-dsa-87",
     }
   }
 }
@@ -53,6 +80,12 @@ impl core::str::FromStr for AlgorithmName {
       "rsa-v1_5-sha256" => Ok(Self::RsaV1_5Sha256),
       #[cfg(feature = "rsa-signature")]
       "rsa-pss-sha512" => Ok(Self::RsaPssSha512),
+      #[cfg(feature = "mldsa-signature")]
+      "ml-dsa-44" => Ok(Self::MlDsa44),
+      #[cfg(feature = "mldsa-signature")]
+      "ml-dsa-65" => Ok(Self::MlDsa65),
+      #[cfg(feature = "mldsa-signature")]
+      "ml-dsa-87" => Ok(Self::MlDsa87),
       _ => Err(HttpSigError::InvalidAlgorithmName(s.to_string())),
     }
   }
