@@ -67,5 +67,5 @@ sfv = { version = "0.14.0" }
 
 [dev-dependencies]
 rand-085 = { package = "rand", version = "0.8.5" } # testing only
-hex = { version = "0.4.3" } # testing only
-serde_json = { version = "1.0.145" } # testing only
+hex = { version = "0.4.3" }                        # testing only
+serde_json = { version = "1.0.145" }               # testing only
