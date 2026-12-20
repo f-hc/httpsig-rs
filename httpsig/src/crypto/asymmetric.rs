@@ -1,6 +1,6 @@
-use super::AlgorithmName;
 #[cfg(feature = "mldsa-signature")]
 use super::MlDsaSigningMode;
+use super::{AlgorithmName, KeyIdFormat, key_id_from_bytes};
 use crate::{
     error::{HttpSigError, HttpSigResult},
     trace::debug,
@@ -731,9 +731,9 @@ impl super::SigningKey for SecretKey {
         }
     }
 
-    fn key_id(&self) -> String {
+    fn key_id_with_format(&self, format: KeyIdFormat) -> String {
         use super::VerifyingKey;
-        self.public_key().key_id()
+        self.public_key().key_id_with_format(format)
     }
 
     fn alg(&self) -> AlgorithmName {
@@ -747,8 +747,8 @@ impl super::VerifyingKey for SecretKey {
         self.public_key().verify(data, signature)
     }
 
-    fn key_id(&self) -> String {
-        self.public_key().key_id()
+    fn key_id_with_format(&self, format: KeyIdFormat) -> String {
+        self.public_key().key_id_with_format(format)
     }
 
     fn alg(&self) -> AlgorithmName {
@@ -1112,14 +1112,12 @@ impl super::VerifyingKey for PublicKey {
         }
     }
 
-    /// Create key id, created by SHA-256 hash of the public key bytes, then encoded in base64
+    /// Create a key id by hashing the public key bytes with the given format, then encoding in base64
     /// - For ECDSA keys, use the uncompressed SEC1 encoding of the public key point as the byte representation.
     /// - For Ed25519 keys, use the raw 32-byte public key.
     /// - For RSA keys, use the DER encoding of the `RSAPublicKey` structure in PKCS#1 format.
     /// - For ML-DSA keys, use the raw `pkEncode` public key bytes.
-    fn key_id(&self) -> String {
-        use base64::{Engine as _, engine::general_purpose};
-
+    fn key_id_with_format(&self, format: KeyIdFormat) -> String {
         let bytes = match self {
             Self::EcdsaP256Sha256(vk) => vk.to_encoded_point(true).as_bytes().to_vec(),
             Self::EcdsaP384Sha384(vk) => vk.to_encoded_point(true).as_bytes().to_vec(),
@@ -1143,10 +1141,7 @@ impl super::VerifyingKey for PublicKey {
             #[cfg(feature = "mldsa-signature")]
             Self::MlDsa87(vk) => vk.encode().to_vec(),
         };
-        let mut hasher = <Sha256 as Digest>::new();
-        hasher.update(&bytes);
-        let hash = hasher.finalize();
-        general_purpose::STANDARD.encode(hash)
+        key_id_from_bytes(&bytes, format)
     }
 
     /// Get the algorithm name
@@ -1353,7 +1348,7 @@ tQIDAQAB
 
     #[test]
     fn test_kid() -> HttpSigResult<()> {
-        use super::super::VerifyingKey;
+        use super::super::{KeyIdFormat, VerifyingKey};
         let sk = SecretKey::from_pem(&AlgorithmName::EcdsaP256Sha256, P256_SECRET_KEY)?;
         let pk = PublicKey::from_pem(&AlgorithmName::EcdsaP256Sha256, P256_PUBLIC_KEY)?;
         assert_eq!(sk.public_key().key_id(), pk.key_id());
@@ -1368,6 +1363,18 @@ tQIDAQAB
         let pk = PublicKey::from_pem(&AlgorithmName::Ed25519, EDDSA_PUBLIC_KEY)?;
         assert_eq!(sk.public_key().key_id(), pk.key_id());
         assert_eq!(pk.key_id(), "gjrE7ACMxgzYfFHgabgf4kLTg1eKIdsJ94AiFTFj1is=");
+        assert_eq!(
+            pk.key_id_with_format(KeyIdFormat::Sha3),
+            "T8FkLxHTRe+Ij6dkb3ugMJ48Bdq0ZCVJdSn7pLRvwqw="
+        );
+        assert_eq!(
+            pk.key_id_with_format(KeyIdFormat::Blake3),
+            "0kIGJ4YTDGuK6ExbLO9+t7jqli1HtTi5eLBTBvRD63g="
+        );
+        assert_eq!(
+            sk.key_id_with_format(KeyIdFormat::Blake3),
+            pk.key_id_with_format(KeyIdFormat::Blake3)
+        );
         Ok(())
     }
 
@@ -1501,8 +1508,9 @@ tQIDAQAB
     }
 
     #[test]
-    fn test_export_import_round_trip() {
+    fn test_export_import_round_trip_and_key_ids() {
         use super::super::{SigningKey, VerifyingKey};
+        use crate::crypto::KeyIdFormat;
 
         let data = b"PEM/DER round trip test data";
         for alg in all_asymmetric_algs() {
@@ -1591,6 +1599,21 @@ tQIDAQAB
             assert_eq!(SigningKey::alg(&sk_from_pem), alg);
             assert_eq!(pk_from_der.alg(), alg);
             assert_eq!(pk_from_pem.alg(), alg);
+
+            for format in [KeyIdFormat::Sha256, KeyIdFormat::Sha3, KeyIdFormat::Blake3] {
+                let expected = pk.key_id_with_format(format);
+                assert_eq!(sk.public_key().key_id_with_format(format), expected);
+                assert_eq!(
+                    sk_from_der.public_key().key_id_with_format(format),
+                    expected
+                );
+                assert_eq!(
+                    sk_from_pem.public_key().key_id_with_format(format),
+                    expected
+                );
+                assert_eq!(pk_from_der.key_id_with_format(format), expected);
+                assert_eq!(pk_from_pem.key_id_with_format(format), expected);
+            }
 
             let signature = sk_from_der.sign(data).unwrap();
             pk_from_pem.verify(data, &signature).unwrap();
@@ -2066,6 +2089,23 @@ tQIDAQAB
             assert_eq!(pk_from_pem.key_id(), pk_from_bytes.key_id());
             assert_eq!(pk_from_der.alg(), alg);
             assert_eq!(pk_from_pem.alg(), alg);
+            for format in [
+                crate::crypto::KeyIdFormat::Sha256,
+                crate::crypto::KeyIdFormat::Sha3,
+                crate::crypto::KeyIdFormat::Blake3,
+            ] {
+                let expected = pk_from_bytes.key_id_with_format(format);
+                assert_eq!(
+                    sk_from_der.public_key().key_id_with_format(format),
+                    expected
+                );
+                assert_eq!(
+                    sk_from_pem.public_key().key_id_with_format(format),
+                    expected
+                );
+                assert_eq!(pk_from_der.key_id_with_format(format), expected);
+                assert_eq!(pk_from_pem.key_id_with_format(format), expected);
+            }
 
             let data = b"ML-DSA PEM/DER round trip";
             let signature = sk_from_pem.sign(data).unwrap();

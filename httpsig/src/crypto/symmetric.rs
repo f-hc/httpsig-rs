@@ -1,11 +1,10 @@
-use super::AlgorithmName;
+use super::{AlgorithmName, KeyIdFormat, key_id_from_bytes};
 use crate::{
     error::{HttpSigError, HttpSigResult},
     trace::debug,
 };
 use base64::{Engine as _, engine::general_purpose};
 use hmac::{Hmac, Mac};
-use sha2::{Digest, Sha256};
 
 type HmacSha256 = Hmac<sha2::Sha256>;
 
@@ -45,9 +44,9 @@ impl super::SigningKey for SharedKey {
         }
     }
     /// Get the key id
-    fn key_id(&self) -> String {
+    fn key_id_with_format(&self, format: KeyIdFormat) -> String {
         use super::VerifyingKey;
-        <Self as VerifyingKey>::key_id(self)
+        <Self as VerifyingKey>::key_id_with_format(self, format)
     }
     /// Get the algorithm name
     fn alg(&self) -> AlgorithmName {
@@ -70,14 +69,9 @@ impl super::VerifyingKey for SharedKey {
     }
 
     /// Get the key id
-    fn key_id(&self) -> String {
+    fn key_id_with_format(&self, format: KeyIdFormat) -> String {
         match self {
-            Self::HmacSha256(key) => {
-                let mut hasher = <Sha256 as Digest>::new();
-                hasher.update(key);
-                let hash = hasher.finalize();
-                general_purpose::STANDARD.encode(hash)
-            }
+            Self::HmacSha256(key) => key_id_from_bytes(key, format),
         }
     }
     /// Get the algorithm name
@@ -101,5 +95,21 @@ mod tests {
         let signature = key.sign(data).unwrap();
         let res = key.verify(data, &signature);
         assert!(res.is_ok());
+    }
+
+    #[test]
+    fn key_id_formats() {
+        use super::super::VerifyingKey;
+        let key = SharedKey::HmacSha256(b"01234567890123456789012345678901".to_vec());
+
+        assert_eq!(key.key_id(), "hhAJ7E1Zn6sfQKvHbm+JiAz/WDPHnFSMmfkEXxkc2Qs=");
+        assert_eq!(
+            key.key_id_with_format(KeyIdFormat::Sha3),
+            "zQ084Yq+z4T4mIF2lS6jJ/s1X552o2SdS61owPRnZKc="
+        );
+        assert_eq!(
+            key.key_id_with_format(KeyIdFormat::Blake3),
+            "GVLL7E/C0D2ZoSG9riTLgzOm6JRMzx9axMO09O50Tt8="
+        );
     }
 }

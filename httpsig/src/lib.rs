@@ -24,7 +24,9 @@ pub mod prelude {
     #[cfg(feature = "mldsa-signature")]
     pub use crate::crypto::MlDsaSigningMode;
     pub use crate::{
-        crypto::{AlgorithmName, PublicKey, SecretKey, SharedKey, SigningKey, VerifyingKey},
+        crypto::{
+            AlgorithmName, KeyIdFormat, PublicKey, SecretKey, SharedKey, SigningKey, VerifyingKey,
+        },
         error::{HttpSigError, HttpSigResult},
         signature_base::{
             HttpSignature, HttpSignatureBase, HttpSignatureHeaders, HttpSignatureHeadersMap,

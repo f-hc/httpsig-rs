@@ -2,9 +2,37 @@ mod asymmetric;
 mod symmetric;
 
 use crate::error::{HttpSigError, HttpSigResult};
+use base64::{Engine as _, engine::general_purpose};
+use sha2::{Digest, Sha256};
 
 pub use asymmetric::{PublicKey, SecretKey};
 pub use symmetric::SharedKey;
+
+/// Hash function used to derive a key ID from the public key bytes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum KeyIdFormat {
+    /// SHA-256 (existing behavior).
+    #[default]
+    Sha256,
+    /// SHA3-256.
+    Sha3,
+    /// BLAKE3 with a 32-byte output.
+    Blake3,
+}
+
+impl KeyIdFormat {
+    fn digest(self, bytes: &[u8]) -> Vec<u8> {
+        match self {
+            Self::Sha256 => Sha256::digest(bytes).to_vec(),
+            Self::Sha3 => sha3::Sha3_256::digest(bytes).to_vec(),
+            Self::Blake3 => blake3::hash(bytes).as_bytes().to_vec(),
+        }
+    }
+}
+
+pub(crate) fn key_id_from_bytes(bytes: &[u8], format: KeyIdFormat) -> String {
+    general_purpose::STANDARD.encode(format.digest(bytes))
+}
 
 #[derive(Debug, PartialEq, Eq)]
 /// Algorithm names
@@ -95,13 +123,23 @@ impl core::str::FromStr for AlgorithmName {
 /// `SigningKey` trait
 pub trait SigningKey {
     fn sign(&self, data: &[u8]) -> HttpSigResult<Vec<u8>>;
-    fn key_id(&self) -> String;
+    /// Get the key ID using the given digest format.
+    fn key_id_with_format(&self, format: KeyIdFormat) -> String;
+    /// Get the key ID using SHA-256.
+    fn key_id(&self) -> String {
+        self.key_id_with_format(KeyIdFormat::Sha256)
+    }
     fn alg(&self) -> AlgorithmName;
 }
 
 /// `VerifyingKey` trait
 pub trait VerifyingKey {
     fn verify(&self, data: &[u8], signature: &[u8]) -> HttpSigResult<()>;
-    fn key_id(&self) -> String;
+    /// Get the key ID using the given digest format.
+    fn key_id_with_format(&self, format: KeyIdFormat) -> String;
+    /// Get the key ID using SHA-256.
+    fn key_id(&self) -> String {
+        self.key_id_with_format(KeyIdFormat::Sha256)
+    }
     fn alg(&self) -> AlgorithmName;
 }

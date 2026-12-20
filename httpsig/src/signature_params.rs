@@ -1,5 +1,5 @@
 use crate::{
-    crypto::{AlgorithmName, SigningKey},
+    crypto::{AlgorithmName, KeyIdFormat, SigningKey},
     error::{HttpSigError, HttpSigResult},
     message_component::HttpMessageComponentId,
     trace::error,
@@ -89,9 +89,18 @@ impl HttpSignatureParams {
         self
     }
 
-    /// Set `keyid` and `alg` from the signing key
+    /// Set `keyid` and `alg` from the signing key, using SHA-256 for the key id
     pub fn set_key_info(&mut self, key: &impl SigningKey) -> &mut Self {
-        self.keyid = Some(key.key_id().to_string());
+        self.set_key_info_with_format(key, KeyIdFormat::Sha256)
+    }
+
+    /// Set `keyid` and `alg` from the signing key, using the given key id format
+    pub fn set_key_info_with_format(
+        &mut self,
+        key: &impl SigningKey,
+        format: KeyIdFormat,
+    ) -> &mut Self {
+        self.keyid = Some(key.key_id_with_format(format));
         self.alg = Some(key.alg().to_string());
         self
     }
@@ -240,7 +249,7 @@ impl TryFrom<&str> for HttpSignatureParams {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::crypto::SecretKey;
+    use crate::crypto::{KeyIdFormat, SecretKey};
     const EDDSA_SECRET_KEY: &str = r"-----BEGIN PRIVATE KEY-----
 MC4CAQAwBQYDK2VwBCIEIDSHAE++q1BP7T8tk+mJtS+hLf81B0o6CFyWgucDFN/C
 -----END PRIVATE KEY-----
@@ -283,6 +292,16 @@ MCowBQYDK2VwAyEA1ixMQcxO46PLlgQfYS46ivFd+n0CcDHSKUnuhm3i1O0=
         params
             .set_key_info(&SecretKey::from_pem(&AlgorithmName::Ed25519, EDDSA_SECRET_KEY).unwrap());
         assert_eq!(params.keyid, Some(EDDSA_KEY_ID.to_string()));
+        assert_eq!(params.alg, Some("ed25519".to_string()));
+
+        params.set_key_info_with_format(
+            &SecretKey::from_pem(&AlgorithmName::Ed25519, EDDSA_SECRET_KEY).unwrap(),
+            KeyIdFormat::Blake3,
+        );
+        assert_eq!(
+            params.keyid,
+            Some("0kIGJ4YTDGuK6ExbLO9+t7jqli1HtTi5eLBTBvRD63g=".to_string())
+        );
         assert_eq!(params.alg, Some("ed25519".to_string()));
     }
 
