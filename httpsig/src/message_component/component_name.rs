@@ -32,8 +32,8 @@ impl TryFrom<&BareItem> for HttpMessageComponentName {
 impl std::fmt::Display for HttpMessageComponentName {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::HttpField(val) => write!(f, "\"{}\"", val),
-            Self::Derived(val) => write!(f, "\"{}\"", val),
+            Self::HttpField(val) => write!(f, "\"{val}\""),
+            Self::Derived(val) => write!(f, "\"{val}\""),
         }
     }
 }
@@ -41,7 +41,7 @@ impl std::fmt::Display for HttpMessageComponentName {
 /* ---------------------------------------------------------------- */
 #[derive(PartialEq, Eq, Clone, Hash, Debug)]
 /// Derive components from http message, which is expressed as @method, @path, @authority, etc. in @signature-params
-/// https://datatracker.ietf.org/doc/html/rfc9421#name-derived-components
+/// `<https://datatracker.ietf.org/doc/html/rfc9421#name-derived-components>`
 pub enum DerivedComponentName {
     Method,
     TargetUri,
@@ -88,7 +88,7 @@ impl From<&str> for DerivedComponentName {
             "@query-param" => Self::QueryParam,
             "@status" => Self::Status,
             "@signature-params" => Self::SignatureParams,
-            _ => panic!("Invalid derived component: {}", val),
+            _ => panic!("Invalid derived component: {val}"),
         }
     }
 }

@@ -3,7 +3,7 @@ use super::AlgorithmName;
 use super::MlDsaSigningMode;
 use crate::{
     error::{HttpSigError, HttpSigResult},
-    trace::*,
+    trace::debug,
 };
 use ecdsa::{
     elliptic_curve::{PublicKey as EcPublicKey, SecretKey as EcSecretKey, sec1::ToEncodedPoint},
@@ -354,6 +354,7 @@ impl SecretKey {
     }
 
     /// Get public key from secret key
+    #[must_use]
     pub fn public_key(&self) -> PublicKey {
         match &self {
             Self::EcdsaP256Sha256(key) => PublicKey::EcdsaP256Sha256(key.public_key()),
@@ -376,7 +377,8 @@ impl SecretKey {
     ///
     /// This has no effect on non-ML-DSA keys.
     #[cfg(feature = "mldsa-signature")]
-    pub fn with_mldsa_signing_mode(mut self, mode: MlDsaSigningMode) -> Self {
+    #[must_use]
+    pub const fn with_mldsa_signing_mode(mut self, mode: MlDsaSigningMode) -> Self {
         match &mut self {
             Self::MlDsa44 { mode: current, .. }
             | Self::MlDsa65 { mode: current, .. }
@@ -388,7 +390,8 @@ impl SecretKey {
 
     /// Return the ML-DSA signing mode, or `None` for non-ML-DSA keys.
     #[cfg(feature = "mldsa-signature")]
-    pub fn mldsa_signing_mode(&self) -> Option<MlDsaSigningMode> {
+    #[must_use]
+    pub const fn mldsa_signing_mode(&self) -> Option<MlDsaSigningMode> {
         match self {
             Self::MlDsa44 { mode, .. }
             | Self::MlDsa65 { mode, .. }
@@ -784,13 +787,13 @@ impl super::VerifyingKey for PublicKey {
                 .as_ref()
                 .to_pkcs1_der()
                 .map(|der| der.as_bytes().to_vec())
-                .unwrap_or(b"rsa-der-serialization-failed".to_vec()),
+                .unwrap_or_else(|_| b"rsa-der-serialization-failed".to_vec()),
             #[cfg(feature = "rsa-signature")]
             Self::RsaPssSha512(vk) => vk
                 .as_ref()
                 .to_pkcs1_der()
                 .map(|der| der.as_bytes().to_vec())
-                .unwrap_or(b"rsa-der-serialization-failed".to_vec()),
+                .unwrap_or_else(|_| b"rsa-der-serialization-failed".to_vec()),
             #[cfg(feature = "mldsa-signature")]
             Self::MlDsa44(vk) => vk.encode().to_vec(),
             #[cfg(feature = "mldsa-signature")]
@@ -831,42 +834,42 @@ mod tests {
     use super::*;
     use std::matches;
 
-    const P256_SECRET_KEY: &str = r##"-----BEGIN PRIVATE KEY-----
+    const P256_SECRET_KEY: &str = r"-----BEGIN PRIVATE KEY-----
 MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgv7zxW56ojrWwmSo1
 4uOdbVhUfj9Jd+5aZIB9u8gtWnihRANCAARGYsMe0CT6pIypwRvoJlLNs4+cTh2K
 L7fUNb5i6WbKxkpAoO+6T3pMBG5Yw7+8NuGTvvtrZAXduA2giPxQ8zCf
 -----END PRIVATE KEY-----
-"##;
-    const P256_PUBLIC_KEY: &str = r##"-----BEGIN PUBLIC KEY-----
+";
+    const P256_PUBLIC_KEY: &str = r"-----BEGIN PUBLIC KEY-----
 MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAERmLDHtAk+qSMqcEb6CZSzbOPnE4d
 ii+31DW+YulmysZKQKDvuk96TARuWMO/vDbhk777a2QF3bgNoIj8UPMwnw==
 -----END PUBLIC KEY-----
-"##;
-    const P384_SECRET_KEY: &str = r##"-----BEGIN PRIVATE KEY-----
+";
+    const P384_SECRET_KEY: &str = r"-----BEGIN PRIVATE KEY-----
 MIG2AgEAMBAGByqGSM49AgEGBSuBBAAiBIGeMIGbAgEBBDCPYbeLLlIQKUzVyVGH
 MeuFp/9o2Lr+4GrI3bsbHuViMMceiuM+8xqzFCSm4Ltl5UyhZANiAARKg3yM+Ltx
 n4ZptF3hI6Q167crEtPRklCEsRTyWUqy+VrrnM5LU/+fqxVbyniBZHd4vmQVYtjF
 xsv8P3DpjvpKJZqFfVdIr2ZR+kYDKHwIruIF9fCPawAH2tnbuc3xEzQ=
 -----END PRIVATE KEY-----
-"##;
-    const P384_PUBLIC_KEY: &str = r##"-----BEGIN PUBLIC KEY-----
+";
+    const P384_PUBLIC_KEY: &str = r"-----BEGIN PUBLIC KEY-----
 MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAESoN8jPi7cZ+GabRd4SOkNeu3KxLT0ZJQ
 hLEU8llKsvla65zOS1P/n6sVW8p4gWR3eL5kFWLYxcbL/D9w6Y76SiWahX1XSK9m
 UfpGAyh8CK7iBfXwj2sAB9rZ27nN8RM0
 -----END PUBLIC KEY-----
-"##;
+";
 
-    const EDDSA_SECRET_KEY: &str = r##"-----BEGIN PRIVATE KEY-----
+    const EDDSA_SECRET_KEY: &str = r"-----BEGIN PRIVATE KEY-----
 MC4CAQAwBQYDK2VwBCIEIDSHAE++q1BP7T8tk+mJtS+hLf81B0o6CFyWgucDFN/C
 -----END PRIVATE KEY-----
-"##;
-    const EDDSA_PUBLIC_KEY: &str = r##"-----BEGIN PUBLIC KEY-----
+";
+    const EDDSA_PUBLIC_KEY: &str = r"-----BEGIN PUBLIC KEY-----
 MCowBQYDK2VwAyEA1ixMQcxO46PLlgQfYS46ivFd+n0CcDHSKUnuhm3i1O0=
 -----END PUBLIC KEY-----
-"##;
+";
 
     #[cfg(feature = "rsa-signature")]
-    const RSA2048_SECRET_KEY: &str = r##"-----BEGIN PRIVATE KEY-----
+    const RSA2048_SECRET_KEY: &str = r"-----BEGIN PRIVATE KEY-----
 MIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQCrjtdIxemmmL9V
 wfp7qqwytfRDZqQM6XNWcAi3x+j5dHFFIKKWQktJ7eCTRYQrBwjQs5sb0ieNUYwQ
 vTIH53z9PqKl1bCIk/6Pago2JNBQAUP9DSs+zcYYC1TYwPM12mxIqz6tHVBabBuG
@@ -893,10 +896,10 @@ fzhCjZADHc9sbjunlTFTRGfh2ChjUhCZHd5zZfo/AoGBANk7kXrHZlAsmEEoeA8R
 yVpIaTIu64SzCsn4lWzh02zuSB20uNzYdNYBkHT/JHMvV4ctxjAXjDWI8aYzHaHY
 KDYy4jUp2TeTPBpqwS24KzFaFx0y2U99TWrzt6sQJr7Y9NlR7S0znc/L7wwFobjr
 XVdlU40OaPP7xs0er/tWVAPY
------END PRIVATE KEY-----"##;
+-----END PRIVATE KEY-----";
 
     #[cfg(feature = "rsa-signature")]
-    const RSA2048_PUBLIC_KEY: &str = r##"-----BEGIN PUBLIC KEY-----
+    const RSA2048_PUBLIC_KEY: &str = r"-----BEGIN PUBLIC KEY-----
 MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAq47XSMXpppi/VcH6e6qs
 MrX0Q2akDOlzVnAIt8fo+XRxRSCilkJLSe3gk0WEKwcI0LObG9InjVGMEL0yB+d8
 /T6ipdWwiJP+j2oKNiTQUAFD/Q0rPs3GGAtU2MDzNdpsSKs+rR1QWmwbhuPTqKlh
@@ -904,7 +907,7 @@ oFOCeWJF748jRT1StfnXjy2pZuP41CW+FaW6aTeTUPamqkUwd70D1vYtw7stoXn8
 YexRnysfQcK7SnFeCZozfSIz6XY2U3sf/Bhd3iInj5ByCUvPMPJZAuBdN9OhLmjE
 bOislqY9WqH/i7zBuoiEQIoHNCv/+LU8HygC0ZMuLVvSQGHt3BQAg7pbtlVyhmra
 tQIDAQAB
------END PUBLIC KEY-----"##;
+-----END PUBLIC KEY-----";
 
     #[test]
     fn test_from_bytes() {
@@ -1053,7 +1056,7 @@ tQIDAQAB
         use ml_dsa::pkcs8::{EncodePrivateKey, EncodePublicKey};
 
         /// Deterministic conformance vectors from C2SP httpsig-pq v1.0.1.
-        /// https://c2sp.org/httpsig-pq@v1.0.1
+        /// `<https://c2sp.org/httpsig-pq@v1.0.1>`
         const C2SP_VECTORS: &str = include_str!("../../tests/fixtures/httpsig-pq-v1.0.1.json");
 
         struct MlDsaVector {
@@ -1230,13 +1233,13 @@ tQIDAQAB
             for vector in vectors() {
                 match alg_for(&vector.algorithm) {
                     AlgorithmName::MlDsa44 => {
-                        check_pem_and_der::<MlDsa44>(AlgorithmName::MlDsa44, &vector.seed)
+                        check_pem_and_der::<MlDsa44>(AlgorithmName::MlDsa44, &vector.seed);
                     }
                     AlgorithmName::MlDsa65 => {
-                        check_pem_and_der::<MlDsa65>(AlgorithmName::MlDsa65, &vector.seed)
+                        check_pem_and_der::<MlDsa65>(AlgorithmName::MlDsa65, &vector.seed);
                     }
                     AlgorithmName::MlDsa87 => {
-                        check_pem_and_der::<MlDsa87>(AlgorithmName::MlDsa87, &vector.seed)
+                        check_pem_and_der::<MlDsa87>(AlgorithmName::MlDsa87, &vector.seed);
                     }
                     _ => unreachable!(),
                 }
@@ -1246,10 +1249,10 @@ tQIDAQAB
         #[test]
         fn test_http_signature_flow() {
             let component_lines = [
-                r##""@method": GET"##,
-                r##""@target-uri": https://example.com/foo?param=Value&Pet=dog"##,
-                r##""host": example.com"##,
-                r##""date": Mon, 06 Jul 2026 20:00:00 GMT"##,
+                r#""@method": GET"#,
+                r#""@target-uri": https://example.com/foo?param=Value&Pet=dog"#,
+                r#""host": example.com"#,
+                r#""date": Mon, 06 Jul 2026 20:00:00 GMT"#,
             ];
 
             for vector in vectors() {

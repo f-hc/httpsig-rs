@@ -6,20 +6,20 @@ type IndexSet<K> = indexmap::IndexSet<K, rustc_hash::FxBuildHasher>;
 /* ---------------------------------------------------------------- */
 #[derive(PartialEq, Eq, Hash, Debug, Clone)]
 /// Http message component parameters that appends with `;` in the signature input
-/// https://datatracker.ietf.org/doc/html/rfc9421#secion-2.1
+/// `<https://datatracker.ietf.org/doc/html/rfc9421#secion-2.1>`
 pub enum HttpMessageComponentParam {
-    /// sf: https://datatracker.ietf.org/doc/html/rfc9421#section-2.1.1
+    /// sf: `<https://datatracker.ietf.org/doc/html/rfc9421#section-2.1.1>`
     Sf,
-    /// key: https://datatracker.ietf.org/doc/html/rfc9421#section-2.1.2
+    /// key: `<https://datatracker.ietf.org/doc/html/rfc9421#section-2.1.2>`
     /// This will be encoded to `;key="..."` in the signature input
     Key(String),
-    /// bs: https://datatracker.ietf.org/doc/html/rfc9421#section-2.1.3
+    /// bs: `<https://datatracker.ietf.org/doc/html/rfc9421#section-2.1.3>`
     Bs,
-    // tr: https://datatracker.ietf.org/doc/html/rfc9421#section-2.1.4
+    // tr: `<https://datatracker.ietf.org/doc/html/rfc9421#section-2.1.4>`
     Tr,
-    // req: https://datatracker.ietf.org/doc/html/rfc9421#section-2.4
+    // req: `<https://datatracker.ietf.org/doc/html/rfc9421#section-2.4>`
     Req,
-    // name: https://datatracker.ietf.org/doc/html/rfc9421#name-query-parameters
+    // name: `<https://datatracker.ietf.org/doc/html/rfc9421#name-query-parameters>`
     /// This will be encoded to `;name="..."` in the signature input
     Name(String),
 }
@@ -46,15 +46,17 @@ impl TryFrom<(&str, &sfv::BareItem)> for HttpMessageComponentParam {
             "tr" => Ok(Self::Tr),
             "req" => Ok(Self::Req),
             "name" => {
-                let name = val.as_string().ok_or(HttpSigError::InvalidComponentParam(
-                    "Invalid http field param: name".to_string(),
-                ))?;
+                let name = val.as_string().ok_or_else(|| {
+                    HttpSigError::InvalidComponentParam(
+                        "Invalid http field param: name".to_string(),
+                    )
+                })?;
                 Ok(Self::Name(name.to_string()))
             }
             "key" => {
-                let key = val.as_string().ok_or(HttpSigError::InvalidComponentParam(
-                    "Invalid http field param: key".to_string(),
-                ))?;
+                let key = val.as_string().ok_or_else(|| {
+                    HttpSigError::InvalidComponentParam("Invalid http field param: key".to_string())
+                })?;
                 Ok(Self::Key(key.to_string()))
             }
             _ => Err(HttpSigError::InvalidComponentParam(format!(

@@ -41,22 +41,23 @@ pub enum MlDsaSigningMode {
 }
 
 impl AlgorithmName {
-    pub fn as_str(&self) -> &'static str {
+    #[must_use]
+    pub const fn as_str(&self) -> &'static str {
         match self {
-            AlgorithmName::HmacSha256 => "hmac-sha256",
-            AlgorithmName::EcdsaP256Sha256 => "ecdsa-p256-sha256",
-            AlgorithmName::EcdsaP384Sha384 => "ecdsa-p384-sha384",
-            AlgorithmName::Ed25519 => "ed25519",
+            Self::HmacSha256 => "hmac-sha256",
+            Self::EcdsaP256Sha256 => "ecdsa-p256-sha256",
+            Self::EcdsaP384Sha384 => "ecdsa-p384-sha384",
+            Self::Ed25519 => "ed25519",
             #[cfg(feature = "rsa-signature")]
-            AlgorithmName::RsaV1_5Sha256 => "rsa-v1_5-sha256",
+            Self::RsaV1_5Sha256 => "rsa-v1_5-sha256",
             #[cfg(feature = "rsa-signature")]
-            AlgorithmName::RsaPssSha512 => "rsa-pss-sha512",
+            Self::RsaPssSha512 => "rsa-pss-sha512",
             #[cfg(feature = "mldsa-signature")]
-            AlgorithmName::MlDsa44 => "ml-dsa-44",
+            Self::MlDsa44 => "ml-dsa-44",
             #[cfg(feature = "mldsa-signature")]
-            AlgorithmName::MlDsa65 => "ml-dsa-65",
+            Self::MlDsa65 => "ml-dsa-65",
             #[cfg(feature = "mldsa-signature")]
-            AlgorithmName::MlDsa87 => "ml-dsa-87",
+            Self::MlDsa87 => "ml-dsa-87",
         }
     }
 }
@@ -91,14 +92,14 @@ impl core::str::FromStr for AlgorithmName {
     }
 }
 
-/// SigningKey trait
+/// `SigningKey` trait
 pub trait SigningKey {
     fn sign(&self, data: &[u8]) -> HttpSigResult<Vec<u8>>;
     fn key_id(&self) -> String;
     fn alg(&self) -> AlgorithmName;
 }
 
-/// VerifyingKey trait
+/// `VerifyingKey` trait
 pub trait VerifyingKey {
     fn verify(&self, data: &[u8], signature: &[u8]) -> HttpSigResult<()>;
     fn key_id(&self) -> String;

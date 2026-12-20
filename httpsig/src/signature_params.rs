@@ -2,7 +2,7 @@ use crate::{
     crypto::{AlgorithmName, SigningKey},
     error::{HttpSigError, HttpSigResult},
     message_component::HttpMessageComponentId,
-    trace::*,
+    trace::error,
     util::has_unique_elements,
 };
 use base64::{Engine as _, engine::general_purpose};
@@ -15,7 +15,7 @@ const DEFAULT_DURATION: u64 = 300;
 /* ---------------------------------------- */
 #[derive(Debug, Clone, Default)]
 /// Struct defining Http message signature parameters
-/// https://datatracker.ietf.org/doc/html/rfc9421#name-signature-parameters
+/// `<https://datatracker.ietf.org/doc/html/rfc9421#name-signature-parameters>`
 pub struct HttpSignatureParams {
     /// created unix timestamp.
     pub created: Option<u64>,
@@ -29,12 +29,12 @@ pub struct HttpSignatureParams {
     pub keyid: Option<String>,
     /// tag
     pub tag: Option<String>,
-    /// covered component vector string: ordered message components, i.e., string of http_fields and derived_components
+    /// covered component vector string: ordered message components, i.e., string of `http_fields` and `derived_components`
     pub covered_components: Vec<HttpMessageComponentId>,
 }
 
 impl HttpSignatureParams {
-    /// Create new HttpSignatureParams object for the given covered components only with `created`` current timestamp.
+    /// Create new HttpSignatureParams object for the given covered components only with `created` current timestamp.
     pub fn try_new(covered_components: &[HttpMessageComponentId]) -> HttpSigResult<Self> {
         let created = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -54,13 +54,13 @@ impl HttpSignatureParams {
     }
 
     /// Set artificial `created` timestamp
-    pub fn set_created(&mut self, created: u64) -> &mut Self {
+    pub const fn set_created(&mut self, created: u64) -> &mut Self {
         self.created = Some(created);
         self
     }
 
     /// Set `expires` timestamp
-    pub fn set_expires(&mut self, expires: u64) -> &mut Self {
+    pub const fn set_expires(&mut self, expires: u64) -> &mut Self {
         self.expires = Some(expires);
         self
     }
@@ -114,6 +114,7 @@ impl HttpSignatureParams {
 
     /// Check if the signature params is expired if `exp` field is present.
     /// If `exp` field is not present, it always returns false.
+    #[must_use]
     pub fn is_expired(&self) -> bool {
         if let Some(exp) = self.expires {
             exp < SystemTime::now()
@@ -131,14 +132,14 @@ impl std::fmt::Display for HttpSignatureParams {
         let joined = self
             .covered_components
             .iter()
-            .fold("".to_string(), |acc, v| {
+            .fold(String::new(), |acc, v| {
                 if acc.is_empty() {
                     v.to_string()
                 } else {
                     format!("{acc} {v}")
                 }
             });
-        let mut s: String = format!("({})", joined);
+        let mut s: String = format!("({joined})");
         if self.created.is_some() {
             s.push_str(&format!(";created={}", self.created.unwrap()));
         }
@@ -157,13 +158,13 @@ impl std::fmt::Display for HttpSignatureParams {
         if self.tag.is_some() {
             s.push_str(&format!(";tag=\"{}\"", self.tag.as_ref().unwrap()));
         }
-        write!(f, "{}", s)
+        write!(f, "{s}")
     }
 }
 
 impl TryFrom<&ListEntry> for HttpSignatureParams {
     type Error = HttpSigError;
-    /// Convert from ListEntry to HttpSignatureParams
+    /// Convert from `ListEntry` to `HttpSignatureParams`
     fn try_from(value: &ListEntry) -> HttpSigResult<Self> {
         if !matches!(value, ListEntry::InnerList(_)) {
             return Err(HttpSigError::InvalidSignatureParams(
@@ -212,7 +213,7 @@ impl TryFrom<&ListEntry> for HttpSignatureParams {
                 "keyid" => params.keyid = bare_item.as_string().map(|v| v.to_string()),
                 "tag" => params.tag = bare_item.as_string().map(|v| v.to_string()),
                 _ => {
-                    error!("Ignore invalid signature parameter: {}", key)
+                    error!("Ignore invalid signature parameter: {}", key);
                 }
             });
         Ok(params)
@@ -221,7 +222,7 @@ impl TryFrom<&ListEntry> for HttpSignatureParams {
 
 impl TryFrom<&str> for HttpSignatureParams {
     type Error = HttpSigError;
-    /// Convert from string to HttpSignatureParams
+    /// Convert from string to `HttpSignatureParams`
     fn try_from(value: &str) -> HttpSigResult<Self> {
         let sfv_parsed: sfv::List = Parser::new(value)
             .parse()
@@ -232,7 +233,7 @@ impl TryFrom<&str> for HttpSignatureParams {
                 "Invalid signature params".to_string(),
             ));
         }
-        HttpSignatureParams::try_from(&sfv_parsed[0])
+        Self::try_from(&sfv_parsed[0])
     }
 }
 
@@ -240,14 +241,14 @@ impl TryFrom<&str> for HttpSignatureParams {
 mod tests {
     use super::*;
     use crate::crypto::SecretKey;
-    const EDDSA_SECRET_KEY: &str = r##"-----BEGIN PRIVATE KEY-----
+    const EDDSA_SECRET_KEY: &str = r"-----BEGIN PRIVATE KEY-----
 MC4CAQAwBQYDK2VwBCIEIDSHAE++q1BP7T8tk+mJtS+hLf81B0o6CFyWgucDFN/C
 -----END PRIVATE KEY-----
-"##;
-    const _EDDSA_PUBLIC_KEY: &str = r##"-----BEGIN PUBLIC KEY-----
+";
+    const _EDDSA_PUBLIC_KEY: &str = r"-----BEGIN PUBLIC KEY-----
 MCowBQYDK2VwAyEA1ixMQcxO46PLlgQfYS46ivFd+n0CcDHSKUnuhm3i1O0=
 -----END PUBLIC KEY-----
-"##;
+";
     const EDDSA_KEY_ID: &str = "gjrE7ACMxgzYfFHgabgf4kLTg1eKIdsJ94AiFTFj1is=";
 
     fn build_covered_components() -> Vec<HttpMessageComponentId> {
@@ -300,7 +301,8 @@ MCowBQYDK2VwAyEA1ixMQcxO46PLlgQfYS46ivFd+n0CcDHSKUnuhm3i1O0=
 
     #[test]
     fn test_from_string_signature_params_without_param() {
-        let value = r##"("@method" "@path" "@scheme" "@authority" "content-type" "date" "content-length")"##;
+        let value =
+            r#"("@method" "@path" "@scheme" "@authority" "content-type" "date" "content-length")"#;
         let params = HttpSignatureParams::try_from(value);
         assert!(params.is_ok());
         let params = params.unwrap();
@@ -315,21 +317,21 @@ MCowBQYDK2VwAyEA1ixMQcxO46PLlgQfYS46ivFd+n0CcDHSKUnuhm3i1O0=
 
     #[test]
     fn test_from_string_signature_params() {
-        const SIGPARA: &str = r##";created=1704972031;alg="ed25519";keyid="gjrE7ACMxgzYfFHgabgf4kLTg1eKIdsJ94AiFTFj1is=""##;
+        const SIGPARA: &str = r#";created=1704972031;alg="ed25519";keyid="gjrE7ACMxgzYfFHgabgf4kLTg1eKIdsJ94AiFTFj1is=""#;
         let values = vec![
             (
-                r##""@method" "@path" "@scheme";req "@authority" "content-type";bs "date" "content-length""##,
+                r#""@method" "@path" "@scheme";req "@authority" "content-type";bs "date" "content-length""#,
                 SIGPARA,
             ),
-            (r##""##, SIGPARA),
+            (r"", SIGPARA),
         ];
         for (covered, sigpara) in values {
-            let value = format!("({}){}", covered, sigpara);
+            let value = format!("({covered}){sigpara}");
             let params = HttpSignatureParams::try_from(value.as_str());
             assert!(params.is_ok());
             let params = params.unwrap();
 
-            assert_eq!(params.created, Some(1704972031));
+            assert_eq!(params.created, Some(1_704_972_031));
             assert_eq!(params.expires, None);
             assert_eq!(params.nonce, None);
             assert_eq!(params.alg, Some("ed25519".to_string()));

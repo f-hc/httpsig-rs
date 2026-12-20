@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     error::{HttpSigError, HttpSigResult},
-    trace::*,
+    trace::debug,
 };
 
 /* ---------------------------------------------------------------- */
@@ -21,7 +21,7 @@ pub struct HttpMessageComponent {
 
 impl TryFrom<&str> for HttpMessageComponent {
     type Error = HttpSigError;
-    /// Create HttpMessageComponent from serialized string, i.e., `"<id>": <value>` of lines in the signature base of HTTP header.
+    /// Create `HttpMessageComponent` from serialized string, i.e., `"<id>": <value>` of lines in the signature base of HTTP header.
     /// We suppose that the value was correctly serialized as a line of signature base.
     fn try_from(val: &str) -> Result<Self, Self::Error> {
         let Some((id, value)) = val.split_once(':') else {
@@ -61,7 +61,7 @@ impl TryFrom<(&HttpMessageComponentId, &[String])> for HttpMessageComponent {
 
 impl std::fmt::Display for HttpMessageComponent {
     /// This always can append single trailing space (SP) for empty value
-    /// https://datatracker.ietf.org/doc/html/rfc9421#section-2.1
+    /// `<https://datatracker.ietf.org/doc/html/rfc9421#section-2.1>`
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}: {}", self.id, self.value)
     }
@@ -99,26 +99,15 @@ pub(super) fn build_derived_component(
         DerivedComponentName::Method => {
             HttpMessageComponentValue::from(field_values[0].to_ascii_uppercase().as_ref())
         }
-        DerivedComponentName::TargetUri => {
+        DerivedComponentName::TargetUri
+        | DerivedComponentName::RequestTarget
+        | DerivedComponentName::Path
+        | DerivedComponentName::Query
+        | DerivedComponentName::Status => {
             HttpMessageComponentValue::from(field_values[0].to_string().as_ref())
         }
-        DerivedComponentName::Authority => {
+        DerivedComponentName::Authority | DerivedComponentName::Scheme => {
             HttpMessageComponentValue::from(field_values[0].to_ascii_lowercase().as_ref())
-        }
-        DerivedComponentName::Scheme => {
-            HttpMessageComponentValue::from(field_values[0].to_ascii_lowercase().as_ref())
-        }
-        DerivedComponentName::RequestTarget => {
-            HttpMessageComponentValue::from(field_values[0].to_string().as_ref())
-        }
-        DerivedComponentName::Path => {
-            HttpMessageComponentValue::from(field_values[0].to_string().as_ref())
-        }
-        DerivedComponentName::Query => {
-            HttpMessageComponentValue::from(field_values[0].to_string().as_ref())
-        }
-        DerivedComponentName::Status => {
-            HttpMessageComponentValue::from(field_values[0].to_string().as_ref())
         }
         DerivedComponentName::QueryParam => {
             let name = id.params.0.iter().find_map(|p| match p {
@@ -161,7 +150,7 @@ pub(super) fn build_derived_component(
 
 /* ---------------------------------------------------------------- */
 /// Build http field component from given id and its associated field values
-/// NOTE: field_value must be ones of request for `req` param
+/// NOTE: `field_value` must be ones of request for `req` param
 pub(super) fn build_http_field_component(
     id: &HttpMessageComponentId,
     field_values: &[String],
@@ -169,7 +158,7 @@ pub(super) fn build_http_field_component(
     let mut field_values = field_values.to_vec();
     let params = &id.params;
 
-    for p in params.0.iter() {
+    for p in &params.0 {
         match p {
             HttpMessageComponentParam::Sf => {
                 handle_params_sf(&mut field_values)?;
@@ -245,8 +234,7 @@ mod tests {
             ("\"@status\"", "200", DerivedComponentName::Status),
         ];
         for (id, value, name) in tuples {
-            let comp =
-                HttpMessageComponent::try_from(format!("{}: {}", id, value).as_ref()).unwrap();
+            let comp = HttpMessageComponent::try_from(format!("{id}: {value}").as_ref()).unwrap();
             assert_eq!(comp.id.name, HttpMessageComponentName::Derived(name));
             if !id.contains(';') {
                 assert_eq!(comp.id.params.0, IndexSet::default());
@@ -255,7 +243,7 @@ mod tests {
             }
             assert_eq!(comp.value.as_field_value(), value);
             assert_eq!(comp.value.key(), None);
-            assert_eq!(comp.to_string(), format!("{}: {}", id, value));
+            assert_eq!(comp.to_string(), format!("{id}: {value}"));
         }
     }
 
@@ -266,7 +254,7 @@ mod tests {
             "\"value\"",
             DerivedComponentName::QueryParam,
         );
-        let comp = HttpMessageComponent::try_from(format!("{}: {}", id, value).as_ref()).unwrap();
+        let comp = HttpMessageComponent::try_from(format!("{id}: {value}").as_ref()).unwrap();
         assert_eq!(comp.id.name, HttpMessageComponentName::Derived(name));
         assert_eq!(
             comp.id
@@ -277,7 +265,7 @@ mod tests {
         );
         assert_eq!(comp.value.as_field_value(), value);
         assert_eq!(comp.value.key(), None);
-        assert_eq!(comp.to_string(), format!("{}: {}", id, value));
+        assert_eq!(comp.to_string(), format!("{id}: {value}"));
     }
 
     #[test]
@@ -293,8 +281,7 @@ mod tests {
             ("\"x-empty-header\"", "", "x-empty-header"),
         ];
         for (id, value, inner_name) in tuples {
-            let comp =
-                HttpMessageComponent::try_from(format!("{}: {}", id, value).as_ref()).unwrap();
+            let comp = HttpMessageComponent::try_from(format!("{id}: {value}").as_ref()).unwrap();
             assert_eq!(
                 comp.id.name,
                 HttpMessageComponentName::HttpField(inner_name.to_string())
@@ -305,7 +292,7 @@ mod tests {
                 assert!(!comp.id.params.0.is_empty());
             }
             assert_eq!(comp.value.as_field_value(), value);
-            assert_eq!(comp.to_string(), format!("{}: {}", id, value));
+            assert_eq!(comp.to_string(), format!("{id}: {value}"));
         }
     }
 

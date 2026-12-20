@@ -10,25 +10,25 @@ use indexmap::IndexMap;
 use rustc_hash::FxBuildHasher;
 use sfv::{BareItem, Item, ListEntry, Parser};
 
-/// IndexMap of signature name and HttpSignatureHeaders
+/// `IndexMap` of signature name and `HttpSignatureHeaders`
 pub type HttpSignatureHeadersMap = IndexMap<String, HttpSignatureHeaders, FxBuildHasher>;
 
 /// Default signature name used to indicate signature in http header (`signature` and `signature-input`)
 const DEFAULT_SIGNATURE_NAME: &str = "sig";
 
 #[derive(Debug, Clone)]
-/// Signature Headers derived from HttpSignatureBase
+/// Signature Headers derived from `HttpSignatureBase`
 pub struct HttpSignatureHeaders {
     /// signature name coupling signature with signature input
     signature_name: String,
-    /// Signature value of "Signature" http header in the form of "<signature_name>=:<base64_signature>:"
+    /// Signature value of "Signature" http header in the form of "<`signature_name`>=:<`base64_signature`>:"
     signature: HttpSignature,
-    /// signature-params value of "Signature-Input" http header in the form of "<signature_name>=:<signature_params>:"
+    /// signature-params value of "Signature-Input" http header in the form of "<`signature_name`>=:<`signature_params`>:"
     signature_params: HttpSignatureParams,
 }
 
 impl HttpSignatureHeaders {
-    /// Generates (possibly multiple) HttpSignatureHeaders from signature and signature-input header values
+    /// Generates (possibly multiple) `HttpSignatureHeaders` from signature and signature-input header values
     pub fn try_parse(
         signature_header: &str,
         signature_input_header: &str,
@@ -106,25 +106,30 @@ impl HttpSignatureHeaders {
     }
 
     /// Returns the signature name
+    #[must_use]
     pub fn signature_name(&self) -> &str {
         &self.signature_name
     }
 
     /// Returns the signature value without name
-    pub fn signature(&self) -> &HttpSignature {
+    #[must_use]
+    pub const fn signature(&self) -> &HttpSignature {
         &self.signature
     }
 
     /// Returns the signature params value without name for signature-input header
-    pub fn signature_params(&self) -> &HttpSignatureParams {
+    #[must_use]
+    pub const fn signature_params(&self) -> &HttpSignatureParams {
         &self.signature_params
     }
 
-    /// Returns the signature value of "Signature" http header in the form of "<signature_name>=:<base64_signature>:"
+    /// Returns the signature value of "Signature" http header in the form of "<`signature_name`>=:<`base64_signature`>:"
+    #[must_use]
     pub fn signature_header_value(&self) -> String {
         format!("{}=:{}:", self.signature_name, self.signature)
     }
-    /// Returns the signature input value of "Signature-Input" http header in the form of "<signature_name>=<signature_params>"
+    /// Returns the signature input value of "Signature-Input" http header in the form of "<`signature_name`>=<`signature_params`>"
+    #[must_use]
     pub fn signature_input_header_value(&self) -> String {
         format!("{}={}", self.signature_name, self.signature_params)
     }
@@ -136,12 +141,12 @@ pub struct HttpSignature(Vec<u8>);
 impl std::fmt::Display for HttpSignature {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let signature_value = general_purpose::STANDARD.encode(&self.0);
-        write!(f, "{}", signature_value)
+        write!(f, "{signature_value}")
     }
 }
 
 /// Signature Base
-/// https://datatracker.ietf.org/doc/html/rfc9421#section-2.5
+/// `<https://datatracker.ietf.org/doc/html/rfc9421#section-2.5>`
 pub struct HttpSignatureBase {
     /// HTTP message field and derived components ordered as in the vector in signature params
     component_lines: Vec<HttpMessageComponent>,
@@ -152,8 +157,8 @@ pub struct HttpSignatureBase {
 impl HttpSignatureBase {
     /// Creates a new signature base from component lines and signature params
     /// This should not be exposed to user and not used directly.
-    /// Use wrapper functions generating SignatureBase from base HTTP request and Signer itself instead when newly generating signature
-    /// When verifying signature, use wrapper functions generating SignatureBase from HTTP request containing signature params itself instead.
+    /// Use wrapper functions generating `SignatureBase` from base HTTP request and Signer itself instead when newly generating signature
+    /// When verifying signature, use wrapper functions generating `SignatureBase` from HTTP request containing signature params itself instead.
     pub fn try_new(
         component_lines: &[HttpMessageComponent],
         signature_params: &HttpSignatureParams,
@@ -184,6 +189,7 @@ impl HttpSignatureBase {
     }
 
     /// Returns the signature base string as bytes to be signed
+    #[must_use]
     pub fn as_bytes(&self) -> Vec<u8> {
         let string = self.to_string();
         string.as_bytes().to_vec()
@@ -225,21 +231,25 @@ impl HttpSignatureBase {
     }
 
     /// Get key id from signature params
+    #[must_use]
     pub fn keyid(&self) -> Option<&str> {
         self.signature_params.keyid.as_deref()
     }
 
     /// Get algorithm from signature params
+    #[must_use]
     pub fn alg(&self) -> Option<&str> {
         self.signature_params.alg.as_deref()
     }
 
     /// Get nonce from signature params
+    #[must_use]
     pub fn nonce(&self) -> Option<&str> {
         self.signature_params.nonce.as_deref()
     }
 
     /// Get covered components from signature params
+    #[must_use]
     pub fn covered_components(&self) -> &[HttpMessageComponentId] {
         &self.signature_params.covered_components
     }
@@ -253,7 +263,7 @@ impl std::fmt::Display for HttpSignatureBase {
             signature_base.push('\n');
         }
         signature_base.push_str(&format!("\"@signature-params\": {}", self.signature_params));
-        write!(f, "{}", signature_base)
+        write!(f, "{signature_base}")
     }
 }
 
@@ -263,17 +273,17 @@ mod test {
     use crate::signature_params::HttpSignatureParams;
 
     const COMPONENT_LINES: &[&str] = &[
-        r##""@method": GET"##,
-        r##""@path": /"##,
-        r##""date": Tue, 07 Jun 2014 20:51:35 GMT"##,
-        r##""content-digest": sha-256=:X48E9qOokqqrvdts8nOJRJN3OWDUoyWxBf7kbu9DBPE=:"##,
+        r#""@method": GET"#,
+        r#""@path": /"#,
+        r#""date": Tue, 07 Jun 2014 20:51:35 GMT"#,
+        r#""content-digest": sha-256=:X48E9qOokqqrvdts8nOJRJN3OWDUoyWxBf7kbu9DBPE=:"#,
     ];
 
-    /// こんな感じでSignatureBaseをParamsとかComponentLinesから直接作るのは避ける。
+    /// `こんな感じでSignatureBaseをParamsとかComponentLinesから直接作るのは避ける。`
     #[test]
     fn test_signature_base_directly_instantiated() {
-        const SIGPARA: &str = r##";created=1704972031;alg="ed25519";keyid="gjrE7ACMxgzYfFHgabgf4kLTg1eKIdsJ94AiFTFj1is=""##;
-        let values = (r##""@method" "@path" "date" "content-digest""##, SIGPARA);
+        const SIGPARA: &str = r#";created=1704972031;alg="ed25519";keyid="gjrE7ACMxgzYfFHgabgf4kLTg1eKIdsJ94AiFTFj1is=""#;
+        let values = (r#""@method" "@path" "date" "content-digest""#, SIGPARA);
         let signature_params =
             HttpSignatureParams::try_from(format!("({}){}", values.0, values.1).as_str()).unwrap();
 
@@ -284,11 +294,11 @@ mod test {
             .unwrap();
         let signature_base =
             HttpSignatureBase::try_new(&component_lines, &signature_params).unwrap();
-        let test_string = r##""@method": GET
+        let test_string = r#""@method": GET
 "@path": /
 "date": Tue, 07 Jun 2014 20:51:35 GMT
 "content-digest": sha-256=:X48E9qOokqqrvdts8nOJRJN3OWDUoyWxBf7kbu9DBPE=:
-"@signature-params": "##;
+"@signature-params": "#;
         assert_eq!(
             signature_base.to_string(),
             format!("{}({}){}", test_string, values.0, values.1)
@@ -297,8 +307,8 @@ mod test {
 
     #[test]
     fn test_signature_values() {
-        const SIGNATURE_INPUT: &str = r##"sig-b26=("date" "@method" "@path" "@authority" "content-type" "content-length");created=1618884473;keyid="test-key-ed25519", sig-b27=("date" "@method" "@path" "@authority" "content-type" "content-length");created=1618884473;keyid="test-key-ed25519-alt""##;
-        const SIGNATURE: &str = r##"sig-b26=:wqcAqbmYJ2ji2glfAMaRy4gruYYnx2nEFN2HN6jrnDnQCK1u02Gb04v9EDgwUPiu4A0w6vuQv5lIp5WPpBKRCw==:, sig-b27=:wqcAqbmYJ2ji2glfAMaRy4gruYYnx2nEFN2HN6jrnDnQCK1u02Gb04v9EDgwUPiu4A0w6vuQv5lIp5WPpBKRCw==:"##;
+        const SIGNATURE_INPUT: &str = r#"sig-b26=("date" "@method" "@path" "@authority" "content-type" "content-length");created=1618884473;keyid="test-key-ed25519", sig-b27=("date" "@method" "@path" "@authority" "content-type" "content-length");created=1618884473;keyid="test-key-ed25519-alt""#;
+        const SIGNATURE: &str = r"sig-b26=:wqcAqbmYJ2ji2glfAMaRy4gruYYnx2nEFN2HN6jrnDnQCK1u02Gb04v9EDgwUPiu4A0w6vuQv5lIp5WPpBKRCw==:, sig-b27=:wqcAqbmYJ2ji2glfAMaRy4gruYYnx2nEFN2HN6jrnDnQCK1u02Gb04v9EDgwUPiu4A0w6vuQv5lIp5WPpBKRCw==:";
 
         let header_map = HttpSignatureHeaders::try_parse(SIGNATURE, SIGNATURE_INPUT).unwrap();
         assert!(header_map.len() == 2);

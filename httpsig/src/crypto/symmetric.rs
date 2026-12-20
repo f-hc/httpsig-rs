@@ -1,7 +1,7 @@
 use super::AlgorithmName;
 use crate::{
     error::{HttpSigError, HttpSigResult},
-    trace::*,
+    trace::debug,
 };
 use base64::{Engine as _, engine::general_purpose};
 use hmac::{Hmac, Mac};
@@ -24,10 +24,9 @@ impl SharedKey {
         debug!("Create SharedKey from base64 string");
         let key = general_purpose::STANDARD.decode(key)?;
         match alg {
-            AlgorithmName::HmacSha256 => Ok(SharedKey::HmacSha256(key)),
+            AlgorithmName::HmacSha256 => Ok(Self::HmacSha256(key)),
             _ => Err(HttpSigError::InvalidAlgorithmName(format!(
-                "Unsupported algorithm for SharedKey: {}",
-                alg
+                "Unsupported algorithm for SharedKey: {alg}"
             ))),
         }
     }
@@ -37,7 +36,7 @@ impl super::SigningKey for SharedKey {
     /// Sign the data
     fn sign(&self, data: &[u8]) -> HttpSigResult<Vec<u8>> {
         match self {
-            SharedKey::HmacSha256(key) => {
+            Self::HmacSha256(key) => {
                 debug!("Sign HmacSha256");
                 let mut mac = HmacSha256::new_from_slice(key).unwrap();
                 mac.update(data);
@@ -60,7 +59,7 @@ impl super::VerifyingKey for SharedKey {
     /// Verify the mac
     fn verify(&self, data: &[u8], expected_mac: &[u8]) -> HttpSigResult<()> {
         match self {
-            SharedKey::HmacSha256(key) => {
+            Self::HmacSha256(key) => {
                 debug!("Verify HmacSha256");
                 let mut mac = HmacSha256::new_from_slice(key).unwrap();
                 mac.update(data);
@@ -73,7 +72,7 @@ impl super::VerifyingKey for SharedKey {
     /// Get the key id
     fn key_id(&self) -> String {
         match self {
-            SharedKey::HmacSha256(key) => {
+            Self::HmacSha256(key) => {
                 let mut hasher = <Sha256 as Digest>::new();
                 hasher.update(key);
                 let hash = hasher.finalize();
@@ -84,7 +83,7 @@ impl super::VerifyingKey for SharedKey {
     /// Get the algorithm name
     fn alg(&self) -> AlgorithmName {
         match self {
-            SharedKey::HmacSha256(_) => AlgorithmName::HmacSha256,
+            Self::HmacSha256(_) => AlgorithmName::HmacSha256,
         }
     }
 }

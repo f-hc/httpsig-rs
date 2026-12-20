@@ -3,7 +3,7 @@
 //! `httpsig` is a library for raw HTTP Signature.
 //! It provides a simple API for signing and verifying HTTP messages, and does not depends on any HTTP framework.
 //! It simply handles header keys and values in `String` or `&str` as HTTP message components, which means it can be used in any HTTP framework but requires complicated handling of HTTP headers.
-//! We thus recommend to use [`httpsig-hyper`](https://crates.io/crates/httpsig-hyper) for `Hyper`` users, which provides a more convenient API.
+//! We thus recommend to use [`httpsig-hyper`](https://crates.io/crates/httpsig-hyper) for `Hyper` users, which provides a more convenient API.
 
 mod crypto;
 mod error;
@@ -41,25 +41,25 @@ mod tests {
 
     /* ----------------------------------------------------------------- */
     // params from https://datatracker.ietf.org/doc/html/rfc9421#name-signing-a-request-using-ed2
-    const EDDSA_SECRET_KEY: &str = r##"-----BEGIN PRIVATE KEY-----
+    const EDDSA_SECRET_KEY: &str = r"-----BEGIN PRIVATE KEY-----
 MC4CAQAwBQYDK2VwBCIEIJ+DYvh6SEqVTm50DFtMDoQikTmiCqirVv9mWG9qfSnF
 -----END PRIVATE KEY-----
-"##;
-    const EDDSA_PUBLIC_KEY: &str = r##"-----BEGIN PUBLIC KEY-----
+";
+    const EDDSA_PUBLIC_KEY: &str = r"-----BEGIN PUBLIC KEY-----
 MCowBQYDK2VwAyEAJrQLj5P/89iXES9+vFgrIy29clF9CC/oPPsw3c5D0bs=
 -----END PUBLIC KEY-----
-"##;
-    const EDDSA_SIGNATURE_BASE: &str = r##""date": Tue, 20 Apr 2021 02:07:55 GMT
+";
+    const EDDSA_SIGNATURE_BASE: &str = r#""date": Tue, 20 Apr 2021 02:07:55 GMT
 "@method": POST
 "@path": /foo
 "@authority": example.com
 "content-type": application/json
 "content-length": 18
-"@signature-params": ("date" "@method" "@path" "@authority" "content-type" "content-length");created=1618884473;keyid="test-key-ed25519""##;
+"@signature-params": ("date" "@method" "@path" "@authority" "content-type" "content-length");created=1618884473;keyid="test-key-ed25519""#;
     const EDDSA_SIGNATURE_VALUE: &str =
         "wqcAqbmYJ2ji2glfAMaRy4gruYYnx2nEFN2HN6jrnDnQCK1u02Gb04v9EDgwUPiu4A0w6vuQv5lIp5WPpBKRCw==";
-    const _EDDSA_SIGNATURE_RESULT: &str = r##"Signature-Input: sig-b26=("date" "@method" "@path" "@authority" "content-type" "content-length");created=1618884473;keyid="test-key-ed25519"
-Signature: sig-b26=:wqcAqbmYJ2ji2glfAMaRy4gruYYnx2nEFN2HN6jrnDnQCK1u02Gb04v9EDgwUPiu4A0w6vuQv5lIp5WPpBKRCw==:"##;
+    const _EDDSA_SIGNATURE_RESULT: &str = r#"Signature-Input: sig-b26=("date" "@method" "@path" "@authority" "content-type" "content-length");created=1618884473;keyid="test-key-ed25519"
+Signature: sig-b26=:wqcAqbmYJ2ji2glfAMaRy4gruYYnx2nEFN2HN6jrnDnQCK1u02Gb04v9EDgwUPiu4A0w6vuQv5lIp5WPpBKRCw==:"#;
 
     #[test]
     fn test_using_test_vector_ed25519() {
@@ -84,12 +84,13 @@ Signature: sig-b26=:wqcAqbmYJ2ji2glfAMaRy4gruYYnx2nEFN2HN6jrnDnQCK1u02Gb04v9EDgw
 
     /* ----------------------------------------------------------------- */
     // params from https://datatracker.ietf.org/doc/html/rfc9421#name-signing-a-request-using-hma
-    const HMACSHA256_SECRET_KEY: &str = r##"uzvJfB4u3N0Jy4T7NZ75MDVcr8zSTInedJtkgcu46YW4XByzNJjxBdtjUkdJPBtbmHhIDi6pcl8jsasjlTMtDQ=="##;
-    const HMACSHA256_SIGNATURE_BASE: &str = r##""date": Tue, 20 Apr 2021 02:07:55 GMT
+    const HMACSHA256_SECRET_KEY: &str =
+        r"uzvJfB4u3N0Jy4T7NZ75MDVcr8zSTInedJtkgcu46YW4XByzNJjxBdtjUkdJPBtbmHhIDi6pcl8jsasjlTMtDQ==";
+    const HMACSHA256_SIGNATURE_BASE: &str = r#""date": Tue, 20 Apr 2021 02:07:55 GMT
 "@authority": example.com
 "content-type": application/json
-"@signature-params": ("date" "@authority" "content-type");created=1618884473;keyid="test-shared-secret""##;
-    const HMACSHA256_SIGNATURE_VALUE: &str = r##"pxcQw6G3AjtMBQjwo8XzkZf/bws5LelbaMk5rGIGtE8="##;
+"@signature-params": ("date" "@authority" "content-type");created=1618884473;keyid="test-shared-secret""#;
+    const HMACSHA256_SIGNATURE_VALUE: &str = r"pxcQw6G3AjtMBQjwo8XzkZf/bws5LelbaMk5rGIGtE8=";
 
     #[test]
     fn test_using_test_vector_hmac_sha256() {
@@ -113,14 +114,14 @@ Signature: sig-b26=:wqcAqbmYJ2ji2glfAMaRy4gruYYnx2nEFN2HN6jrnDnQCK1u02Gb04v9EDgw
 
     /* ----------------------------------------------------------------- */
     const COMPONENT_LINES: &[&str] = &[
-        r##""date": Tue, 20 Apr 2021 02:07:55 GMT"##,
-        r##""@method": POST"##,
-        r##""@path": /foo"##,
-        r##""@authority": example.com"##,
-        r##""content-type": application/json"##,
-        r##""content-length": 18"##,
+        r#""date": Tue, 20 Apr 2021 02:07:55 GMT"#,
+        r#""@method": POST"#,
+        r#""@path": /foo"#,
+        r#""@authority": example.com"#,
+        r#""content-type": application/json"#,
+        r#""content-length": 18"#,
     ];
-    const SIGNATURE_PARAMS: &str = r##"("date" "@method" "@path" "@authority" "content-type" "content-length");created=1618884473;keyid="test-key-ed25519""##;
+    const SIGNATURE_PARAMS: &str = r#"("date" "@method" "@path" "@authority" "content-type" "content-length");created=1618884473;keyid="test-key-ed25519""#;
 
     #[test]
     fn test_with_directly_using_crypto_api() {
@@ -160,7 +161,7 @@ Signature: sig-b26=:wqcAqbmYJ2ji2glfAMaRy4gruYYnx2nEFN2HN6jrnDnQCK1u02Gb04v9EDgw
 
         assert_eq!(
             signature_params_header_string,
-            format!("sig-b26={}", SIGNATURE_PARAMS)
+            format!("sig-b26={SIGNATURE_PARAMS}")
         );
         assert!(
             signature_header_string.starts_with("sig-b26=:")

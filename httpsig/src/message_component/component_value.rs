@@ -40,8 +40,7 @@ enum HttpMessageComponentValueInner {
 impl std::fmt::Display for HttpMessageComponentValueInner {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::String(val) => write!(f, "{}", val),
-            Self::KeyValue((_, val)) => write!(f, "{}", val),
+            Self::String(val) | Self::KeyValue((_, val)) => write!(f, "{val}"),
         }
     }
 }
@@ -58,14 +57,14 @@ impl HttpMessageComponentValue {
     pub fn as_field_value(&self) -> String {
         match &self.inner {
             HttpMessageComponentValueInner::String(val) => val.to_owned(),
-            HttpMessageComponentValueInner::KeyValue((key, val)) => format!("{}={}", key, val),
+            HttpMessageComponentValueInner::KeyValue((key, val)) => format!("{key}={val}"),
         }
     }
     /// Get value only
     pub fn as_component_value(&self) -> &str {
         match &self.inner {
-            HttpMessageComponentValueInner::String(val) => val.as_ref(),
-            HttpMessageComponentValueInner::KeyValue((_, val)) => val.as_ref(),
+            HttpMessageComponentValueInner::String(val)
+            | HttpMessageComponentValueInner::KeyValue((_, val)) => val.as_ref(),
         }
     }
 }

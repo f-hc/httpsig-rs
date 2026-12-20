@@ -65,7 +65,7 @@ pub enum HttpSigError {
     InvalidAlgorithmName(String),
 
     /* ----- Other errors ----- */
-    /// NotYetImplemented
+    /// `NotYetImplemented`
     #[error("Not yet implemented: {0}")]
     NotYetImplemented(String),
 }
