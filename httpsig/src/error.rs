@@ -16,6 +16,12 @@ pub enum HttpSigError {
     /// Invalid public key for asymmetric algorithm
     #[error("Failed to parse public key: {0}")]
     ParsePublicKeyError(String),
+    /// Failed to encode private key
+    #[error("Failed to encode private key: {0}")]
+    EncodePrivateKeyError(String),
+    /// Failed to encode public key
+    #[error("Failed to encode public key: {0}")]
+    EncodePublicKeyError(String),
     /// Signature parse error
     #[error("Failed to parse signature: {0}")]
     ParseSignatureError(String),
