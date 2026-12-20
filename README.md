@@ -17,6 +17,7 @@ This crates provides a basic library [httpsig](./httpsig) and [its extension](./
 - [x] RSASSA-PSS using SHA-512
 - [x] RSASSA-PKCS1-v1_5 using SHA-256
 - [x] ML-DSA-44, ML-DSA-65, and ML-DSA-87 (FIPS 204, [C2SP httpsig-pq v1.0.1](https://c2sp.org/httpsig-pq@v1.0.1))
+- [x] HAETAE-2, HAETAE-3, and HAETAE-5 (KpqC HAETAE 1.2.1)
 
 At this point, **RSA signature is non-default** due to [the problem related to the non-constant time operation](https://github.com/RustCrypto/RSA/issues/19), i.e., [Marvin Attack](https://people.redhat.com/~hkario/marvin/). If you want to use RSA signature, please enable the `rsa-signature` feature flag in your `Cargo.toml`.
 
@@ -40,8 +41,67 @@ httpsig = { version = "0.0.24", default-features = false }
   Both variants produce signatures that verify identically; the `alg` value is the same.
 - Private keys supplied to `SecretKey::from_bytes`/`from_der`/`from_pem` must be the 32-byte FIPS 204 seed `Ks`. PKCS#8 input must use the seed-only `[0]` form from RFC 9881. OpenSSL's default expanded-key PKCS#8 output is rejected; use `-provparam ml-dsa.output_formats=seed-only` when exporting.
 - Public keys supplied to `PublicKey::from_bytes` are the raw `pkEncode` bytes (1312, 1952, or 2592 bytes). `PublicKey::from_pem` accepts RFC 9881 SubjectPublicKeyInfo PEM for the corresponding ML-DSA OID.
-- The key ID follows this crate's existing convention: base64(SHA-256(raw `pkEncode` bytes)).
+- The key ID is derived from the raw `pkEncode` bytes (SHA-256 by default; see [Key ID formats](#key-id-formats)).
 - The `ml-dsa` RustCrypto implementation has not been independently audited. Review its security status before using it in production.
+
+### HAETAE notes
+
+HAETAE support is disabled by default. Enable the `haetae-signature` feature (requires Rust 1.100 or later through `kpqc-haetae`):
+
+```toml
+[dependencies]
+httpsig = { version = "0.0.24", features = ["haetae-signature"] }
+```
+
+- The `alg` values are `haetae-2`, `haetae-3`, and `haetae-5` for modes 2, 3, and 5. These identifiers are not yet registered in the IANA HTTP Signature Algorithms registry.
+- `SecretKey::from_bytes` accepts either the 32-byte seed or the raw secret key from `SigningKey::as_bytes()` (1408, 2112, or 2752 bytes). `PublicKey::from_bytes` accepts the raw public key (992, 1472, or 2080 bytes).
+- `SecretKey::from_der`/`to_der` and `PublicKey::from_der`/`to_der` support unencrypted PKCS#8 and SubjectPublicKeyInfo DER for HAETAE; `from_pem`/`to_pem` wrap the same DER documents in `PRIVATE KEY`/`PUBLIC KEY` PEM with LF line endings. Encrypted PKCS#8 keys are not supported.
+- HAETAE uses BouncyCastle-compatible OIDs `1.3.6.1.4.1.22554.2.18.1` (mode 2), `.2` (mode 3), and `.3` (mode 5), with no `AlgorithmIdentifier` parameters. In BouncyCastle's nested encoding, the PKCS#8 `privateKey` OCTET STRING contains a DER OCTET STRING wrapping the raw secret key from `SigningKey::as_bytes()`, and the SubjectPublicKeyInfo `BIT STRING` contains a DER OCTET STRING wrapping the raw public key from `VerifyingKey::as_bytes()`. Import strictly accepts this layout and rejects alternate encodings.
+- Signing uses an empty context string and the default hedged (randomized) signing mode. Deterministic signing is available for reproducible signatures and test vectors:
+  ```rust
+  use httpsig::prelude::*;
+
+  let sk = SecretKey::from_pem(&AlgorithmName::Haetae3, SECRET_KEY_STRING)?
+    .with_haetae_signing_mode(HaetaeSigningMode::Deterministic);
+  ```
+  Deterministic mode passes an all-zero 32-byte randomizer to the upstream `SigningKey::sign_with_rnd` API. This is a crate convention for reproducible signatures, not a standardized upstream HAETAE signing mode. Both modes produce signatures that verify identically with the same `alg` value.
+- The `kpqc-haetae` implementation has not been independently audited. Review its security status before using it in production.
+
+### Asymmetric key formats
+
+All supported asymmetric keys can be imported from and exported to unencrypted DER and PEM:
+
+```rust
+// Private keys: PKCS#8 PrivateKeyInfo DER or `PRIVATE KEY` PEM.
+let sk = SecretKey::from_der(&alg, &private_der)?;
+let private_pem = sk.to_pem()?;
+let sk = SecretKey::from_pem(&alg, &private_pem)?;
+
+// Public keys: X.509 SubjectPublicKeyInfo DER or `PUBLIC KEY` PEM.
+let pk = PublicKey::from_der(&alg, &public_der)?;
+let public_pem = pk.to_pem()?;
+```
+
+- `from_der`/`from_pem` and `to_der`/`to_pem` are available on both `SecretKey` and `PublicKey`. PEM output uses LF line endings, and the requested `AlgorithmName` must match the encoded algorithm and curve.
+- ECDSA PKCS#8 uses the EC OID with named-curve parameters and a SEC1 `ECPrivateKey` payload (including the uncompressed public key); ECDSA SubjectPublicKeyInfo uses the uncompressed SEC1 point. Ed25519 uses RFC 8410 nested seed PKCS#8 and raw 32-byte SubjectPublicKeyInfo. RSA uses standard PKCS#8/SubjectPublicKeyInfo with PKCS#1 payloads and `NULL` parameters.
+- ML-DSA PKCS#8 must be the seed-only RFC 9881 form, with no `AlgorithmIdentifier` parameters; SubjectPublicKeyInfo uses the standard RFC 9881 encoding. HAETAE uses the BouncyCastle-compatible nested `OCTET STRING` layout and OIDs described in [HAETAE notes](#haetae-notes).
+- Encrypted PKCS#8 keys are not supported. PEM import requires the `PRIVATE KEY` label for secret keys and the `PUBLIC KEY` label for public keys.
+
+### Key ID formats
+
+Key IDs are base64-encoded digests of the public key bytes. SHA-256 is the default and preserves the existing behavior. SHA3-256 and BLAKE3 can be selected explicitly:
+
+```rust
+use httpsig::prelude::*;
+
+let key = SecretKey::from_pem(&AlgorithmName::Ed25519, SECRET_KEY_STRING)?;
+let key_id = key.public_key().key_id_with_format(KeyIdFormat::Blake3);
+
+let mut params = HttpSignatureParams::try_new(&covered_components)?;
+params.set_key_info_with_format(&key, KeyIdFormat::Blake3);
+```
+
+The format is not encoded in the signature parameters, so the verifier must use the same format when comparing key IDs.
 
 ## Usage of Extension for `hyper` (`httpsig-hyper`)
 

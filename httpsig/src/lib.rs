@@ -4,6 +4,27 @@
 //! It provides a simple API for signing and verifying HTTP messages, and does not depends on any HTTP framework.
 //! It simply handles header keys and values in `String` or `&str` as HTTP message components, which means it can be used in any HTTP framework but requires complicated handling of HTTP headers.
 //! We thus recommend to use [`httpsig-hyper`](https://crates.io/crates/httpsig-hyper) for `Hyper` users, which provides a more convenient API.
+//!
+//! # Asymmetric key formats
+//!
+//! All supported asymmetric keys can be imported from and exported to unencrypted DER and PEM:
+//!
+//! - Private keys use PKCS#8 with [`SecretKey::from_der`](crate::prelude::SecretKey::from_der)/[`SecretKey::to_der`](crate::prelude::SecretKey::to_der) and the
+//!   `PRIVATE KEY` PEM label with [`SecretKey::from_pem`](crate::prelude::SecretKey::from_pem)/[`SecretKey::to_pem`](crate::prelude::SecretKey::to_pem).
+//! - Public keys use X.509 `SubjectPublicKeyInfo` with [`PublicKey::from_der`](crate::prelude::PublicKey::from_der)/[`PublicKey::to_der`](crate::prelude::PublicKey::to_der)
+//!   and the `PUBLIC KEY` PEM label with [`PublicKey::from_pem`](crate::prelude::PublicKey::from_pem)/[`PublicKey::to_pem`](crate::prelude::PublicKey::to_pem).
+//! - PEM output uses LF line endings and the requested [`AlgorithmName`](crate::prelude::AlgorithmName) must match the encoded
+//!   algorithm and curve. Encrypted PKCS#8 keys and non-PKCS#8 PEM labels are not supported.
+//!
+//! ECDSA keys use named-curve parameters and SEC1 encodings (uncompressed public keys), Ed25519
+//! uses RFC 8410 nested seed PKCS#8 and raw public keys, and RSA uses standard PKCS#8/SPKI with
+//! PKCS#1 payloads. ML-DSA uses the seed-only RFC 9881 PKCS#8 form with no `AlgorithmIdentifier`
+//! parameters. HAETAE uses the BouncyCastle-compatible OIDs `1.3.6.1.4.1.22554.2.18.1` (mode 2),
+//! `.2` (mode 3), and `.3` (mode 5) with no parameters and nested DER `OCTET STRING` values: the
+//! PKCS#8 `privateKey` wraps the raw secret key and the SPKI `BIT STRING` wraps the raw public key.
+//!
+//! The upstream `ml-dsa` and `kpqc-haetae` implementations have not been independently audited;
+//! review their security status before using them in production.
 
 mod crypto;
 mod error;
