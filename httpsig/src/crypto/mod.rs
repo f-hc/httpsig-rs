@@ -51,6 +51,12 @@ pub enum AlgorithmName {
     MlDsa65,
     #[cfg(feature = "mldsa-signature")]
     MlDsa87,
+    #[cfg(feature = "haetae-signature")]
+    Haetae2,
+    #[cfg(feature = "haetae-signature")]
+    Haetae3,
+    #[cfg(feature = "haetae-signature")]
+    Haetae5,
 }
 
 #[cfg(feature = "mldsa-signature")]
@@ -65,6 +71,27 @@ pub enum MlDsaSigningMode {
     #[default]
     Randomized,
     /// Use the deterministic FIPS 204 variant (`rnd` is all zeros).
+    Deterministic,
+}
+
+#[cfg(feature = "haetae-signature")]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// HAETAE signing mode.
+///
+/// Both modes produce signatures that verify identically. Randomized (hedged)
+/// signing is the default and is recommended for production use.
+///
+/// Deterministic signing passes an all-zero 32-byte randomizer to the upstream
+/// `sign_with_rnd` API. This is a crate convention for reproducible signatures
+/// and test vectors, not a standardized upstream HAETAE signing mode.
+///
+/// The upstream `kpqc-haetae` implementation has not been independently audited;
+/// review its security status before using it in production.
+pub enum HaetaeSigningMode {
+    /// Use a fresh randomizer for each signature.
+    #[default]
+    Randomized,
+    /// Use an all-zero 32-byte randomizer for reproducible signatures.
     Deterministic,
 }
 
@@ -86,6 +113,12 @@ impl AlgorithmName {
             Self::MlDsa65 => "ml-dsa-65",
             #[cfg(feature = "mldsa-signature")]
             Self::MlDsa87 => "ml-dsa-87",
+            #[cfg(feature = "haetae-signature")]
+            Self::Haetae2 => "haetae-2",
+            #[cfg(feature = "haetae-signature")]
+            Self::Haetae3 => "haetae-3",
+            #[cfg(feature = "haetae-signature")]
+            Self::Haetae5 => "haetae-5",
         }
     }
 }
@@ -115,6 +148,12 @@ impl core::str::FromStr for AlgorithmName {
             "ml-dsa-65" => Ok(Self::MlDsa65),
             #[cfg(feature = "mldsa-signature")]
             "ml-dsa-87" => Ok(Self::MlDsa87),
+            #[cfg(feature = "haetae-signature")]
+            "haetae-2" => Ok(Self::Haetae2),
+            #[cfg(feature = "haetae-signature")]
+            "haetae-3" => Ok(Self::Haetae3),
+            #[cfg(feature = "haetae-signature")]
+            "haetae-5" => Ok(Self::Haetae5),
             _ => Err(HttpSigError::InvalidAlgorithmName(s.to_string())),
         }
     }

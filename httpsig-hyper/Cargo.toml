@@ -17,7 +17,7 @@ default = ["blocking"]
 blocking = ["futures/executor"]
 rsa-signature = ["httpsig/rsa-signature"]
 mldsa-signature = ["httpsig/mldsa-signature"]
-
+haetae-signature = ["httpsig/haetae-signature"]
 
 [dependencies]
 httpsig = { path = "../httpsig", version = "0.0.24" }

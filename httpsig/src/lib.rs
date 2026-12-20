@@ -21,6 +21,8 @@ pub mod prelude {
         };
     }
 
+    #[cfg(feature = "haetae-signature")]
+    pub use crate::crypto::HaetaeSigningMode;
     #[cfg(feature = "mldsa-signature")]
     pub use crate::crypto::MlDsaSigningMode;
     pub use crate::{

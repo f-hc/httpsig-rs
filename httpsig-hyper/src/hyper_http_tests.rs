@@ -760,3 +760,127 @@ async fn test_response_rejects_derived_component_without_req() {
         "expected Err when using `@method` without `req` on response"
     );
 }
+
+#[cfg(feature = "haetae-signature")]
+mod haetae_tests {
+    use super::*;
+    use httpsig::prelude::{HaetaeSigningMode, VerifyingKey};
+
+    const HAETAE_SEED: [u8; 32] = [0x2a; 32];
+
+    #[tokio::test]
+    async fn test_haetae_request_sign_verify_all_modes() {
+        for alg in [
+            AlgorithmName::Haetae2,
+            AlgorithmName::Haetae3,
+            AlgorithmName::Haetae5,
+        ] {
+            let mut req = build_request().await;
+            let secret_key = SecretKey::from_bytes(&alg, &HAETAE_SEED)
+                .unwrap()
+                .with_haetae_signing_mode(HaetaeSigningMode::Deterministic);
+            let public_key = secret_key.public_key();
+            let mut signature_params =
+                HttpSignatureParams::try_new(&build_covered_components_req()).unwrap();
+            signature_params.set_key_info(&secret_key);
+
+            req.set_message_signature(&signature_params, &secret_key, None)
+                .await
+                .unwrap();
+            let signature_input = req
+                .headers()
+                .get("signature-input")
+                .unwrap()
+                .to_str()
+                .unwrap();
+            assert!(signature_input.contains(&format!("alg=\"{}\"", alg.as_str())));
+            assert!(signature_input.contains(&format!("keyid=\"{}\"", public_key.key_id())));
+            req.verify_message_signature(&public_key, None)
+                .await
+                .unwrap();
+            assert!(
+                req.verify_message_signature(&public_key, Some("NotFoundKeyId"))
+                    .await
+                    .is_err()
+            );
+
+            // Import the exported PEM keys and verify a fresh signed request.
+            let secret_key_pem = secret_key.to_pem().unwrap();
+            let public_key_pem = public_key.to_pem().unwrap();
+            assert!(!secret_key_pem.contains('\r'));
+            assert!(!public_key_pem.contains('\r'));
+            let imported_secret = SecretKey::from_pem(&alg, &secret_key_pem).unwrap();
+            let imported_public = PublicKey::from_pem(&alg, &public_key_pem).unwrap();
+            assert_eq!(imported_secret.public_key().key_id(), public_key.key_id());
+            assert_eq!(imported_public.key_id(), public_key.key_id());
+            assert_eq!(
+                imported_secret.haetae_signing_mode(),
+                Some(HaetaeSigningMode::Randomized)
+            );
+
+            let mut req_from_pem = build_request().await;
+            let mut params_from_pem =
+                HttpSignatureParams::try_new(&build_covered_components_req()).unwrap();
+            params_from_pem.set_key_info(&imported_secret);
+            req_from_pem
+                .set_message_signature(&params_from_pem, &imported_secret, None)
+                .await
+                .unwrap();
+            req_from_pem
+                .verify_message_signature(&imported_public, None)
+                .await
+                .unwrap();
+
+            // Tampering with a covered header must make verification fail.
+            req_from_pem.headers_mut().insert(
+                "date",
+                http::HeaderValue::from_static("Mon, 01 Jan 2024 00:00:00 GMT"),
+            );
+            assert!(
+                req_from_pem
+                    .verify_message_signature(&imported_public, None)
+                    .await
+                    .is_err()
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn test_haetae_response_sign_verify() {
+        let req = build_request().await;
+        let mut res = build_response().await;
+        let alg = AlgorithmName::Haetae3;
+        let secret_key = SecretKey::from_bytes(&alg, &HAETAE_SEED).unwrap();
+        let public_key = secret_key.public_key();
+        let mut signature_params =
+            HttpSignatureParams::try_new(&build_covered_components_res()).unwrap();
+        signature_params.set_key_info(&secret_key);
+
+        res.set_message_signature(&signature_params, &secret_key, None, Some(&req))
+            .await
+            .unwrap();
+        res.verify_message_signature(&public_key, None, Some(&req))
+            .await
+            .unwrap();
+        assert!(
+            res.verify_message_signature(&public_key, Some("NotFoundKeyId"), Some(&req))
+                .await
+                .is_err()
+        );
+
+        let public_key_der = public_key.to_der().unwrap();
+        let imported_public = PublicKey::from_der(&alg, &public_key_der).unwrap();
+        res.verify_message_signature(&imported_public, None, Some(&req))
+            .await
+            .unwrap();
+
+        let other_mode_key = SecretKey::from_bytes(&AlgorithmName::Haetae2, &HAETAE_SEED)
+            .unwrap()
+            .public_key();
+        assert!(
+            res.verify_message_signature(&other_mode_key, None, Some(&req))
+                .await
+                .is_err()
+        );
+    }
+}

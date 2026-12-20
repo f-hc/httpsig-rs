@@ -1,3 +1,5 @@
+#[cfg(feature = "haetae-signature")]
+use super::HaetaeSigningMode;
 #[cfg(feature = "mldsa-signature")]
 use super::MlDsaSigningMode;
 use super::{AlgorithmName, KeyIdFormat, key_id_from_bytes};
@@ -60,6 +62,15 @@ mod algorithm_oids {
     #[cfg(feature = "mldsa-signature")]
     /// OID for `id-ml-dsa-87`
     pub const MlDsa87: &str = "2.16.840.1.101.3.4.3.19";
+    #[cfg(feature = "haetae-signature")]
+    /// BouncyCastle OID for HAETAE mode 2
+    pub const Haetae2: &str = "1.3.6.1.4.1.22554.2.18.1";
+    #[cfg(feature = "haetae-signature")]
+    /// BouncyCastle OID for HAETAE mode 3
+    pub const Haetae3: &str = "1.3.6.1.4.1.22554.2.18.2";
+    #[cfg(feature = "haetae-signature")]
+    /// BouncyCastle OID for HAETAE mode 5
+    pub const Haetae5: &str = "1.3.6.1.4.1.22554.2.18.3";
 }
 #[allow(non_upper_case_globals, dead_code)]
 /// Params OIDs
@@ -165,6 +176,32 @@ fn encode_rsa_spki_der(key: &RsaPublicKey) -> HttpSigResult<Vec<u8>> {
     encode_spki_der(algorithm, pkcs1_der.as_bytes())
 }
 
+#[cfg(feature = "haetae-signature")]
+fn encode_haetae_pkcs8_der(oid: &str, raw_secret_key: &[u8]) -> HttpSigResult<Vec<u8>> {
+    let inner = OctetStringRef::new(raw_secret_key)
+        .map_err(|e| HttpSigError::EncodePrivateKeyError(e.to_string()))?
+        .to_der()
+        .map_err(|e| HttpSigError::EncodePrivateKeyError(e.to_string()))?;
+    let algorithm = AlgorithmIdentifierRef {
+        oid: ObjectIdentifier::new_unwrap(oid),
+        parameters: None,
+    };
+    encode_pkcs8_der(algorithm, &inner)
+}
+
+#[cfg(feature = "haetae-signature")]
+fn encode_haetae_spki_der(oid: &str, raw_public_key: &[u8]) -> HttpSigResult<Vec<u8>> {
+    let inner = OctetStringRef::new(raw_public_key)
+        .map_err(|e| HttpSigError::EncodePublicKeyError(e.to_string()))?
+        .to_der()
+        .map_err(|e| HttpSigError::EncodePublicKeyError(e.to_string()))?;
+    let algorithm = AlgorithmIdentifierRef {
+        oid: ObjectIdentifier::new_unwrap(oid),
+        parameters: None,
+    };
+    encode_spki_der(algorithm, &inner)
+}
+
 #[cfg(feature = "mldsa-signature")]
 /// Derive an ML-DSA signing key from its 32-byte FIPS 204 seed.
 fn mldsa_signing_key_from_bytes<P: MlDsaParams>(bytes: &[u8]) -> HttpSigResult<MlDsaSigningKey<P>> {
@@ -223,8 +260,105 @@ fn mldsa_verify<P: MlDsaParams>(
         .map_err(|e| HttpSigError::InvalidSignature(e.to_string()))
 }
 
+#[cfg(feature = "haetae-signature")]
+macro_rules! define_haetae_mode {
+    ($name:ident, $mode:ident, $label:literal) => {
+        mod $name {
+            use super::{HaetaeSigningMode, HttpSigError, HttpSigResult};
+
+            pub type SigningKey = kpqc_haetae::$mode::SigningKey;
+            pub type VerifyingKey = kpqc_haetae::$mode::VerifyingKey;
+
+            /// Parse the raw `as_bytes()` secret key encoding.
+            pub fn secret_from_raw_bytes(bytes: &[u8]) -> HttpSigResult<SigningKey> {
+                let raw = <[u8; kpqc_haetae::$mode::SECRET_KEY_BYTES]>::try_from(bytes).map_err(
+                    |_| {
+                        HttpSigError::ParsePrivateKeyError(format!(
+                            "{} raw private key must be {} bytes, got {} bytes",
+                            $label,
+                            kpqc_haetae::$mode::SECRET_KEY_BYTES,
+                            bytes.len()
+                        ))
+                    },
+                )?;
+                Ok(SigningKey::from_bytes(raw))
+            }
+
+            /// Accept the 32-byte seed or the raw `as_bytes()` secret key.
+            pub fn secret_from_bytes(bytes: &[u8]) -> HttpSigResult<SigningKey> {
+                if let Ok(seed) = <&[u8; kpqc_haetae::params::SEEDBYTES]>::try_from(bytes) {
+                    return Ok(SigningKey::from_seed(seed).0);
+                }
+                secret_from_raw_bytes(bytes).map_err(|_| {
+                    HttpSigError::ParsePrivateKeyError(format!(
+                        "{} private key must be a 32-byte seed or {} raw bytes, got {} bytes",
+                        $label,
+                        kpqc_haetae::$mode::SECRET_KEY_BYTES,
+                        bytes.len()
+                    ))
+                })
+            }
+
+            pub fn public_from_bytes(bytes: &[u8]) -> HttpSigResult<VerifyingKey> {
+                let raw = <[u8; kpqc_haetae::$mode::PUBLIC_KEY_BYTES]>::try_from(bytes).map_err(
+                    |_| {
+                        HttpSigError::ParsePublicKeyError(format!(
+                            "{} public key must be {} bytes, got {} bytes",
+                            $label,
+                            kpqc_haetae::$mode::PUBLIC_KEY_BYTES,
+                            bytes.len()
+                        ))
+                    },
+                )?;
+                Ok(VerifyingKey::from_bytes(raw))
+            }
+
+            pub fn sign(
+                key: &SigningKey,
+                mode: HaetaeSigningMode,
+                data: &[u8],
+            ) -> HttpSigResult<Vec<u8>> {
+                let signature = match mode {
+                    HaetaeSigningMode::Randomized => key.sign(data, b""),
+                    HaetaeSigningMode::Deterministic => {
+                        key.sign_with_rnd(data, b"", &[0u8; kpqc_haetae::params::SEEDBYTES])
+                    }
+                }
+                .map_err(|e| HttpSigError::SignError(e.to_string()))?;
+                Ok(signature.as_bytes().to_vec())
+            }
+
+            pub fn verify(key: &VerifyingKey, data: &[u8], signature: &[u8]) -> HttpSigResult<()> {
+                let raw = <[u8; kpqc_haetae::$mode::SIGNATURE_BYTES]>::try_from(signature)
+                    .map_err(|_| {
+                        HttpSigError::ParseSignatureError(format!(
+                            "{} signature must be {} bytes, got {} bytes",
+                            $label,
+                            kpqc_haetae::$mode::SIGNATURE_BYTES,
+                            signature.len()
+                        ))
+                    })?;
+                key.verify(data, b"", &kpqc_haetae::$mode::Signature::from_bytes(raw))
+                    .map_err(|e| HttpSigError::InvalidSignature(e.to_string()))
+            }
+
+            /// `kpqc_haetae` signing keys are not `Clone`; copy the raw encoding.
+            pub fn clone(key: &SigningKey) -> SigningKey {
+                SigningKey::from_bytes(*key.as_bytes())
+            }
+        }
+    };
+}
+
+#[cfg(feature = "haetae-signature")]
+define_haetae_mode!(haetae2, mode2, "HAETAE-2");
+#[cfg(feature = "haetae-signature")]
+define_haetae_mode!(haetae3, mode3, "HAETAE-3");
+#[cfg(feature = "haetae-signature")]
+define_haetae_mode!(haetae5, mode5, "HAETAE-5");
+
 /* -------------------------------- */
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 /// Secret key for http signature
 /// Name conventions follow [Section-6.2.2, RFC9421](https://datatracker.ietf.org/doc/html/rfc9421#section-6.2.2)
 pub enum SecretKey {
@@ -257,6 +391,68 @@ pub enum SecretKey {
         key: MlDsaSigningKey<MlDsa87>,
         mode: MlDsaSigningMode,
     },
+    #[cfg(feature = "haetae-signature")]
+    /// haetae-2
+    Haetae2 {
+        key: haetae2::SigningKey,
+        mode: HaetaeSigningMode,
+    },
+    #[cfg(feature = "haetae-signature")]
+    /// haetae-3
+    Haetae3 {
+        key: haetae3::SigningKey,
+        mode: HaetaeSigningMode,
+    },
+    #[cfg(feature = "haetae-signature")]
+    /// haetae-5
+    Haetae5 {
+        key: haetae5::SigningKey,
+        mode: HaetaeSigningMode,
+    },
+}
+
+impl Clone for SecretKey {
+    fn clone(&self) -> Self {
+        match self {
+            Self::EcdsaP384Sha384(k) => Self::EcdsaP384Sha384(k.clone()),
+            Self::EcdsaP256Sha256(k) => Self::EcdsaP256Sha256(k.clone()),
+            Self::Ed25519(k) => Self::Ed25519(k.clone()),
+            #[cfg(feature = "rsa-signature")]
+            Self::RsaV1_5Sha256(k) => Self::RsaV1_5Sha256(k.clone()),
+            #[cfg(feature = "rsa-signature")]
+            Self::RsaPssSha512(k) => Self::RsaPssSha512(k.clone()),
+            #[cfg(feature = "mldsa-signature")]
+            Self::MlDsa44 { key, mode } => Self::MlDsa44 {
+                key: key.clone(),
+                mode: *mode,
+            },
+            #[cfg(feature = "mldsa-signature")]
+            Self::MlDsa65 { key, mode } => Self::MlDsa65 {
+                key: key.clone(),
+                mode: *mode,
+            },
+            #[cfg(feature = "mldsa-signature")]
+            Self::MlDsa87 { key, mode } => Self::MlDsa87 {
+                key: key.clone(),
+                mode: *mode,
+            },
+            #[cfg(feature = "haetae-signature")]
+            Self::Haetae2 { key, mode } => Self::Haetae2 {
+                key: haetae2::clone(key),
+                mode: *mode,
+            },
+            #[cfg(feature = "haetae-signature")]
+            Self::Haetae3 { key, mode } => Self::Haetae3 {
+                key: haetae3::clone(key),
+                mode: *mode,
+            },
+            #[cfg(feature = "haetae-signature")]
+            Self::Haetae5 { key, mode } => Self::Haetae5 {
+                key: haetae5::clone(key),
+                mode: *mode,
+            },
+        }
+    }
 }
 
 impl SecretKey {
@@ -346,6 +542,30 @@ impl SecretKey {
                     mode: MlDsaSigningMode::default(),
                 })
             }
+            #[cfg(feature = "haetae-signature")]
+            AlgorithmName::Haetae2 => {
+                debug!("Read HAETAE-2 private key");
+                Ok(Self::Haetae2 {
+                    key: haetae2::secret_from_bytes(bytes)?,
+                    mode: HaetaeSigningMode::default(),
+                })
+            }
+            #[cfg(feature = "haetae-signature")]
+            AlgorithmName::Haetae3 => {
+                debug!("Read HAETAE-3 private key");
+                Ok(Self::Haetae3 {
+                    key: haetae3::secret_from_bytes(bytes)?,
+                    mode: HaetaeSigningMode::default(),
+                })
+            }
+            #[cfg(feature = "haetae-signature")]
+            AlgorithmName::Haetae5 => {
+                debug!("Read HAETAE-5 private key");
+                Ok(Self::Haetae5 {
+                    key: haetae5::secret_from_bytes(bytes)?,
+                    mode: HaetaeSigningMode::default(),
+                })
+            }
             _ => Err(HttpSigError::ParsePrivateKeyError(
                 "Unsupported algorithm".to_string(),
             )),
@@ -354,8 +574,13 @@ impl SecretKey {
     /// Parse DER-encoded private key bytes.
     ///
     /// Accepts unencrypted PKCS#8 `PrivateKeyInfo` documents for all supported
-    /// algorithms. The requested algorithm must match the key's algorithm and
-    /// curve.
+    /// asymmetric algorithms. The requested algorithm must match the key's
+    /// algorithm and curve. HAETAE keys use the BouncyCastle-compatible OIDs
+    /// `1.3.6.1.4.1.22554.2.18.1` (mode 2), `.2` (mode 3), and `.3` (mode 5)
+    /// with no `AlgorithmIdentifier` parameters and a nested `OCTET STRING`
+    /// layout: the PKCS#8 `privateKey` contains a DER `OCTET STRING` wrapping
+    /// the raw `SigningKey::as_bytes()` secret key. Alternate HAETAE layouts are
+    /// rejected.
     ///
     /// Encrypted PKCS#8 keys are not supported.
     pub fn from_der(alg: &AlgorithmName, der: &[u8]) -> HttpSigResult<Self> {
@@ -544,6 +769,73 @@ impl SecretKey {
                     })
                     .map_err(|e| HttpSigError::ParsePrivateKeyError(e.to_string()));
             }
+            // haetae
+            #[cfg(feature = "haetae-signature")]
+            algorithm_oids::Haetae2 => {
+                if *alg != AlgorithmName::Haetae2 {
+                    return Err(HttpSigError::ParsePrivateKeyError(
+                        "Algorithm mismatch".to_string(),
+                    ));
+                }
+                if pki.algorithm.parameters.is_some() {
+                    return Err(HttpSigError::ParsePrivateKeyError(
+                        "HAETAE AlgorithmIdentifier must not contain parameters".to_string(),
+                    ));
+                }
+                let inner = OctetStringRef::from_der(pki.private_key).map_err(|e| {
+                    HttpSigError::ParsePrivateKeyError(format!(
+                        "Error decoding HAETAE private key: {e}"
+                    ))
+                })?;
+                return Ok(Self::Haetae2 {
+                    key: haetae2::secret_from_raw_bytes(inner.as_bytes())?,
+                    mode: HaetaeSigningMode::default(),
+                });
+            }
+            #[cfg(feature = "haetae-signature")]
+            algorithm_oids::Haetae3 => {
+                if *alg != AlgorithmName::Haetae3 {
+                    return Err(HttpSigError::ParsePrivateKeyError(
+                        "Algorithm mismatch".to_string(),
+                    ));
+                }
+                if pki.algorithm.parameters.is_some() {
+                    return Err(HttpSigError::ParsePrivateKeyError(
+                        "HAETAE AlgorithmIdentifier must not contain parameters".to_string(),
+                    ));
+                }
+                let inner = OctetStringRef::from_der(pki.private_key).map_err(|e| {
+                    HttpSigError::ParsePrivateKeyError(format!(
+                        "Error decoding HAETAE private key: {e}"
+                    ))
+                })?;
+                return Ok(Self::Haetae3 {
+                    key: haetae3::secret_from_raw_bytes(inner.as_bytes())?,
+                    mode: HaetaeSigningMode::default(),
+                });
+            }
+            #[cfg(feature = "haetae-signature")]
+            algorithm_oids::Haetae5 => {
+                if *alg != AlgorithmName::Haetae5 {
+                    return Err(HttpSigError::ParsePrivateKeyError(
+                        "Algorithm mismatch".to_string(),
+                    ));
+                }
+                if pki.algorithm.parameters.is_some() {
+                    return Err(HttpSigError::ParsePrivateKeyError(
+                        "HAETAE AlgorithmIdentifier must not contain parameters".to_string(),
+                    ));
+                }
+                let inner = OctetStringRef::from_der(pki.private_key).map_err(|e| {
+                    HttpSigError::ParsePrivateKeyError(format!(
+                        "Error decoding HAETAE private key: {e}"
+                    ))
+                })?;
+                return Ok(Self::Haetae5 {
+                    key: haetae5::secret_from_raw_bytes(inner.as_bytes())?,
+                    mode: HaetaeSigningMode::default(),
+                });
+            }
             _ => {
                 return Err(HttpSigError::ParsePrivateKeyError(
                     "Unsupported algorithm".to_string(),
@@ -577,6 +869,10 @@ impl SecretKey {
     /// - Ed25519 keys use the RFC 8410 nested `OCTET STRING` seed encoding.
     /// - RSA keys use standard PKCS#8 with a PKCS#1 `RSAPrivateKey` payload.
     /// - ML-DSA keys use the RFC 9881 seed-only PKCS#8 encoding.
+    /// - HAETAE keys use the BouncyCastle-compatible OIDs
+    ///   `1.3.6.1.4.1.22554.2.18.1` (mode 2), `.2` (mode 3), and `.3` (mode 5)
+    ///   with no parameters and a nested DER `OCTET STRING` wrapping the raw
+    ///   `SigningKey::as_bytes()` value.
     pub fn to_der(&self) -> HttpSigResult<Vec<u8>> {
         match self {
             Self::EcdsaP256Sha256(key) => {
@@ -613,6 +909,18 @@ impl SecretKey {
             Self::MlDsa87 { key, .. } => MlDsaEncodePrivateKey::to_pkcs8_der(key)
                 .map(|doc| doc.as_bytes().to_vec())
                 .map_err(|e| HttpSigError::EncodePrivateKeyError(e.to_string())),
+            #[cfg(feature = "haetae-signature")]
+            Self::Haetae2 { key, .. } => {
+                encode_haetae_pkcs8_der(algorithm_oids::Haetae2, key.as_bytes())
+            }
+            #[cfg(feature = "haetae-signature")]
+            Self::Haetae3 { key, .. } => {
+                encode_haetae_pkcs8_der(algorithm_oids::Haetae3, key.as_bytes())
+            }
+            #[cfg(feature = "haetae-signature")]
+            Self::Haetae5 { key, .. } => {
+                encode_haetae_pkcs8_der(algorithm_oids::Haetae5, key.as_bytes())
+            }
         }
     }
 
@@ -645,6 +953,12 @@ impl SecretKey {
             Self::MlDsa65 { key, .. } => PublicKey::MlDsa65(key.verifying_key()),
             #[cfg(feature = "mldsa-signature")]
             Self::MlDsa87 { key, .. } => PublicKey::MlDsa87(key.verifying_key()),
+            #[cfg(feature = "haetae-signature")]
+            Self::Haetae2 { key, .. } => PublicKey::Haetae2(key.verifying_key()),
+            #[cfg(feature = "haetae-signature")]
+            Self::Haetae3 { key, .. } => PublicKey::Haetae3(key.verifying_key()),
+            #[cfg(feature = "haetae-signature")]
+            Self::Haetae5 { key, .. } => PublicKey::Haetae5(key.verifying_key()),
         }
     }
 
@@ -671,6 +985,37 @@ impl SecretKey {
             Self::MlDsa44 { mode, .. }
             | Self::MlDsa65 { mode, .. }
             | Self::MlDsa87 { mode, .. } => Some(*mode),
+            _ => None,
+        }
+    }
+
+    /// Set the signing mode used for HAETAE keys.
+    ///
+    /// This has no effect on non-HAETAE keys.
+    #[cfg(feature = "haetae-signature")]
+    #[must_use]
+    pub const fn with_haetae_signing_mode(mut self, mode: HaetaeSigningMode) -> Self {
+        match &mut self {
+            Self::Haetae2 { mode: current, .. }
+            | Self::Haetae3 { mode: current, .. }
+            | Self::Haetae5 { mode: current, .. } => *current = mode,
+            _ => {}
+        }
+        self
+    }
+
+    /// Return the HAETAE signing mode, or `None` for non-HAETAE keys.
+    ///
+    /// Deterministic mode uses an all-zero 32-byte randomizer and is a crate
+    /// convention for reproducible signatures, not a standardized upstream
+    /// HAETAE mode.
+    #[cfg(feature = "haetae-signature")]
+    #[must_use]
+    pub const fn haetae_signing_mode(&self) -> Option<HaetaeSigningMode> {
+        match self {
+            Self::Haetae2 { mode, .. }
+            | Self::Haetae3 { mode, .. }
+            | Self::Haetae5 { mode, .. } => Some(*mode),
             _ => None,
         }
     }
@@ -728,6 +1073,21 @@ impl super::SigningKey for SecretKey {
                 debug!("Sign MlDsa87 ({mode:?})");
                 mldsa_sign(key, *mode, data)
             }
+            #[cfg(feature = "haetae-signature")]
+            Self::Haetae2 { key, mode } => {
+                debug!("Sign Haetae2 ({mode:?})");
+                haetae2::sign(key, *mode, data)
+            }
+            #[cfg(feature = "haetae-signature")]
+            Self::Haetae3 { key, mode } => {
+                debug!("Sign Haetae3 ({mode:?})");
+                haetae3::sign(key, *mode, data)
+            }
+            #[cfg(feature = "haetae-signature")]
+            Self::Haetae5 { key, mode } => {
+                debug!("Sign Haetae5 ({mode:?})");
+                haetae5::sign(key, *mode, data)
+            }
         }
     }
 
@@ -782,6 +1142,15 @@ pub enum PublicKey {
     #[cfg(feature = "mldsa-signature")]
     /// ml-dsa-87
     MlDsa87(MlDsaVerifyingKey<MlDsa87>),
+    #[cfg(feature = "haetae-signature")]
+    /// haetae-2
+    Haetae2(haetae2::VerifyingKey),
+    #[cfg(feature = "haetae-signature")]
+    /// haetae-3
+    Haetae3(haetae3::VerifyingKey),
+    #[cfg(feature = "haetae-signature")]
+    /// haetae-5
+    Haetae5(haetae5::VerifyingKey),
 }
 
 impl PublicKey {
@@ -846,6 +1215,21 @@ impl PublicKey {
                     bytes,
                 )?))
             }
+            #[cfg(feature = "haetae-signature")]
+            AlgorithmName::Haetae2 => {
+                debug!("Read HAETAE-2 public key");
+                Ok(Self::Haetae2(haetae2::public_from_bytes(bytes)?))
+            }
+            #[cfg(feature = "haetae-signature")]
+            AlgorithmName::Haetae3 => {
+                debug!("Read HAETAE-3 public key");
+                Ok(Self::Haetae3(haetae3::public_from_bytes(bytes)?))
+            }
+            #[cfg(feature = "haetae-signature")]
+            AlgorithmName::Haetae5 => {
+                debug!("Read HAETAE-5 public key");
+                Ok(Self::Haetae5(haetae5::public_from_bytes(bytes)?))
+            }
             _ => Err(HttpSigError::ParsePublicKeyError(
                 "Unsupported algorithm".to_string(),
             )),
@@ -856,7 +1240,12 @@ impl PublicKey {
     ///
     /// Accepts X.509 `SubjectPublicKeyInfo` documents for all supported
     /// asymmetric algorithms. The requested algorithm must match the encoded
-    /// key and curve.
+    /// key and curve. HAETAE keys use the BouncyCastle-compatible OIDs
+    /// `1.3.6.1.4.1.22554.2.18.1` (mode 2), `.2` (mode 3), and `.3` (mode 5)
+    /// with no `AlgorithmIdentifier` parameters and a nested `OCTET STRING`
+    /// layout: the `BIT STRING` contains a DER `OCTET STRING` wrapping the raw
+    /// `VerifyingKey::as_bytes()` public key. Alternate HAETAE layouts are
+    /// rejected.
     pub fn from_der(alg: &AlgorithmName, der: &[u8]) -> HttpSigResult<Self> {
         let spki_ref = SubjectPublicKeyInfoRef::from_der(der).map_err(|e| {
             HttpSigError::ParsePublicKeyError(format!("Error decoding SubjectPublicKeyInfo: {e}"))
@@ -974,6 +1363,73 @@ impl PublicKey {
                     HttpSigError::ParsePublicKeyError("Invalid public key".to_string())
                 })?
             }
+            // haetae
+            #[cfg(feature = "haetae-signature")]
+            algorithm_oids::Haetae2 => {
+                if *alg != AlgorithmName::Haetae2 {
+                    return Err(HttpSigError::ParsePublicKeyError(
+                        "Algorithm mismatch".to_string(),
+                    ));
+                }
+                if spki_ref.algorithm.parameters.is_some() {
+                    return Err(HttpSigError::ParsePublicKeyError(
+                        "HAETAE AlgorithmIdentifier must not contain parameters".to_string(),
+                    ));
+                }
+                let wrapped = spki_ref.subject_public_key.as_bytes().ok_or_else(|| {
+                    HttpSigError::ParsePublicKeyError("Invalid public key".to_string())
+                })?;
+                let inner = OctetStringRef::from_der(wrapped).map_err(|e| {
+                    HttpSigError::ParsePublicKeyError(format!(
+                        "Error decoding HAETAE public key: {e}"
+                    ))
+                })?;
+                inner.as_bytes()
+            }
+            #[cfg(feature = "haetae-signature")]
+            algorithm_oids::Haetae3 => {
+                if *alg != AlgorithmName::Haetae3 {
+                    return Err(HttpSigError::ParsePublicKeyError(
+                        "Algorithm mismatch".to_string(),
+                    ));
+                }
+                if spki_ref.algorithm.parameters.is_some() {
+                    return Err(HttpSigError::ParsePublicKeyError(
+                        "HAETAE AlgorithmIdentifier must not contain parameters".to_string(),
+                    ));
+                }
+                let wrapped = spki_ref.subject_public_key.as_bytes().ok_or_else(|| {
+                    HttpSigError::ParsePublicKeyError("Invalid public key".to_string())
+                })?;
+                let inner = OctetStringRef::from_der(wrapped).map_err(|e| {
+                    HttpSigError::ParsePublicKeyError(format!(
+                        "Error decoding HAETAE public key: {e}"
+                    ))
+                })?;
+                inner.as_bytes()
+            }
+            #[cfg(feature = "haetae-signature")]
+            algorithm_oids::Haetae5 => {
+                if *alg != AlgorithmName::Haetae5 {
+                    return Err(HttpSigError::ParsePublicKeyError(
+                        "Algorithm mismatch".to_string(),
+                    ));
+                }
+                if spki_ref.algorithm.parameters.is_some() {
+                    return Err(HttpSigError::ParsePublicKeyError(
+                        "HAETAE AlgorithmIdentifier must not contain parameters".to_string(),
+                    ));
+                }
+                let wrapped = spki_ref.subject_public_key.as_bytes().ok_or_else(|| {
+                    HttpSigError::ParsePublicKeyError("Invalid public key".to_string())
+                })?;
+                let inner = OctetStringRef::from_der(wrapped).map_err(|e| {
+                    HttpSigError::ParsePublicKeyError(format!(
+                        "Error decoding HAETAE public key: {e}"
+                    ))
+                })?;
+                inner.as_bytes()
+            }
             _ => {
                 return Err(HttpSigError::ParsePublicKeyError(
                     "Unsupported algorithm".to_string(),
@@ -1003,6 +1459,10 @@ impl PublicKey {
     /// - Ed25519 keys use the RFC 8410 raw 32-byte key.
     /// - RSA keys use standard SPKI with a PKCS#1 `RSAPublicKey` payload.
     /// - ML-DSA keys use RFC 9881 SubjectPublicKeyInfo.
+    /// - HAETAE keys use the BouncyCastle-compatible OIDs
+    ///   `1.3.6.1.4.1.22554.2.18.1` (mode 2), `.2` (mode 3), and `.3` (mode 5)
+    ///   with no parameters and a nested DER `OCTET STRING` wrapping the raw
+    ///   `VerifyingKey::as_bytes()` public key inside the `BIT STRING`.
     pub fn to_der(&self) -> HttpSigResult<Vec<u8>> {
         match self {
             Self::EcdsaP256Sha256(key) => {
@@ -1032,6 +1492,12 @@ impl PublicKey {
             Self::MlDsa87(key) => MlDsaEncodePublicKey::to_public_key_der(key)
                 .map(|doc| doc.as_bytes().to_vec())
                 .map_err(|e| HttpSigError::EncodePublicKeyError(e.to_string())),
+            #[cfg(feature = "haetae-signature")]
+            Self::Haetae2(key) => encode_haetae_spki_der(algorithm_oids::Haetae2, key.as_bytes()),
+            #[cfg(feature = "haetae-signature")]
+            Self::Haetae3(key) => encode_haetae_spki_der(algorithm_oids::Haetae3, key.as_bytes()),
+            #[cfg(feature = "haetae-signature")]
+            Self::Haetae5(key) => encode_haetae_spki_der(algorithm_oids::Haetae5, key.as_bytes()),
         }
     }
 
@@ -1109,6 +1575,21 @@ impl super::VerifyingKey for PublicKey {
                 debug!("Verify MlDsa87");
                 mldsa_verify(pk, data, signature)
             }
+            #[cfg(feature = "haetae-signature")]
+            Self::Haetae2(pk) => {
+                debug!("Verify Haetae2");
+                haetae2::verify(pk, data, signature)
+            }
+            #[cfg(feature = "haetae-signature")]
+            Self::Haetae3(pk) => {
+                debug!("Verify Haetae3");
+                haetae3::verify(pk, data, signature)
+            }
+            #[cfg(feature = "haetae-signature")]
+            Self::Haetae5(pk) => {
+                debug!("Verify Haetae5");
+                haetae5::verify(pk, data, signature)
+            }
         }
     }
 
@@ -1117,6 +1598,7 @@ impl super::VerifyingKey for PublicKey {
     /// - For Ed25519 keys, use the raw 32-byte public key.
     /// - For RSA keys, use the DER encoding of the `RSAPublicKey` structure in PKCS#1 format.
     /// - For ML-DSA keys, use the raw `pkEncode` public key bytes.
+    /// - For HAETAE keys, use the raw public key encoding bytes.
     fn key_id_with_format(&self, format: KeyIdFormat) -> String {
         let bytes = match self {
             Self::EcdsaP256Sha256(vk) => vk.to_encoded_point(true).as_bytes().to_vec(),
@@ -1140,6 +1622,12 @@ impl super::VerifyingKey for PublicKey {
             Self::MlDsa65(vk) => vk.encode().to_vec(),
             #[cfg(feature = "mldsa-signature")]
             Self::MlDsa87(vk) => vk.encode().to_vec(),
+            #[cfg(feature = "haetae-signature")]
+            Self::Haetae2(vk) => vk.as_bytes().to_vec(),
+            #[cfg(feature = "haetae-signature")]
+            Self::Haetae3(vk) => vk.as_bytes().to_vec(),
+            #[cfg(feature = "haetae-signature")]
+            Self::Haetae5(vk) => vk.as_bytes().to_vec(),
         };
         key_id_from_bytes(&bytes, format)
     }
@@ -1160,6 +1648,12 @@ impl super::VerifyingKey for PublicKey {
             Self::MlDsa65(_) => AlgorithmName::MlDsa65,
             #[cfg(feature = "mldsa-signature")]
             Self::MlDsa87(_) => AlgorithmName::MlDsa87,
+            #[cfg(feature = "haetae-signature")]
+            Self::Haetae2(_) => AlgorithmName::Haetae2,
+            #[cfg(feature = "haetae-signature")]
+            Self::Haetae3(_) => AlgorithmName::Haetae3,
+            #[cfg(feature = "haetae-signature")]
+            Self::Haetae5(_) => AlgorithmName::Haetae5,
         }
     }
 }
@@ -1411,6 +1905,12 @@ tQIDAQAB
             algs.push(AlgorithmName::MlDsa65);
             algs.push(AlgorithmName::MlDsa87);
         }
+        #[cfg(feature = "haetae-signature")]
+        {
+            algs.push(AlgorithmName::Haetae2);
+            algs.push(AlgorithmName::Haetae3);
+            algs.push(AlgorithmName::Haetae5);
+        }
         algs
     }
 
@@ -1439,8 +1939,14 @@ tQIDAQAB
                 let pk = sk.public_key();
                 (sk, pk)
             }
+            #[cfg(feature = "haetae-signature")]
+            AlgorithmName::Haetae2 | AlgorithmName::Haetae3 | AlgorithmName::Haetae5 => {
+                let sk = SecretKey::from_bytes(alg, &[0x2a; 32]).unwrap();
+                let pk = sk.public_key();
+                (sk, pk)
+            }
             AlgorithmName::HmacSha256 => {
-                unreachable!("key fixtures cover asymmetric algorithms")
+                unreachable!("HAETAE/MLDSA/key fixtures cover asymmetric algorithms")
             }
         }
     }
@@ -1459,6 +1965,12 @@ tQIDAQAB
             AlgorithmName::MlDsa65 => algorithm_oids::MlDsa65,
             #[cfg(feature = "mldsa-signature")]
             AlgorithmName::MlDsa87 => algorithm_oids::MlDsa87,
+            #[cfg(feature = "haetae-signature")]
+            AlgorithmName::Haetae2 => algorithm_oids::Haetae2,
+            #[cfg(feature = "haetae-signature")]
+            AlgorithmName::Haetae3 => algorithm_oids::Haetae3,
+            #[cfg(feature = "haetae-signature")]
+            AlgorithmName::Haetae5 => algorithm_oids::Haetae5,
             AlgorithmName::HmacSha256 => unreachable!(),
         }
     }
@@ -1582,6 +2094,17 @@ tQIDAQAB
                 AlgorithmName::MlDsa44 | AlgorithmName::MlDsa65 | AlgorithmName::MlDsa87 => {
                     assert!(pki.algorithm.parameters.is_none());
                     assert!(spki.algorithm.parameters.is_none());
+                }
+                #[cfg(feature = "haetae-signature")]
+                AlgorithmName::Haetae2 | AlgorithmName::Haetae3 | AlgorithmName::Haetae5 => {
+                    assert!(pki.algorithm.parameters.is_none());
+                    assert!(spki.algorithm.parameters.is_none());
+                    let inner_sk = OctetStringRef::from_der(pki.private_key).unwrap();
+                    let inner_pk =
+                        OctetStringRef::from_der(spki.subject_public_key.as_bytes().unwrap())
+                            .unwrap();
+                    assert!(!inner_sk.as_bytes().is_empty());
+                    assert!(!inner_pk.as_bytes().is_empty());
                 }
                 AlgorithmName::HmacSha256 => unreachable!(),
             }
@@ -1743,6 +2266,25 @@ tQIDAQAB
                 &err,
                 HttpSigError::ParsePublicKeyError(message)
                     if message == "ML-DSA AlgorithmIdentifier must not contain parameters"
+            ));
+        }
+
+        #[cfg(feature = "haetae-signature")]
+        {
+            let haetae_params_sk = pkcs8_der_with(algorithm_oids::Haetae2, Some(AnyRef::NULL), b"");
+            let err = SecretKey::from_der(&AlgorithmName::Haetae2, &haetae_params_sk).unwrap_err();
+            assert!(matches!(
+                &err,
+                HttpSigError::ParsePrivateKeyError(message)
+                    if message == "HAETAE AlgorithmIdentifier must not contain parameters"
+            ));
+            let haetae_params_pk =
+                spki_der_with(algorithm_oids::Haetae2, Some(AnyRef::NULL), b"key");
+            let err = PublicKey::from_der(&AlgorithmName::Haetae2, &haetae_params_pk).unwrap_err();
+            assert!(matches!(
+                &err,
+                HttpSigError::ParsePublicKeyError(message)
+                    if message == "HAETAE AlgorithmIdentifier must not contain parameters"
             ));
         }
 
@@ -2328,6 +2870,761 @@ tQIDAQAB
             }
             assert!("ml-dsa".parse::<AlgorithmName>().is_err());
             assert!("ML-DSA-44".parse::<AlgorithmName>().is_err());
+        }
+    }
+
+    #[cfg(feature = "haetae-signature")]
+    mod haetae {
+        use super::*;
+        use crate::{
+            crypto::{SigningKey, VerifyingKey},
+            message_component::{HttpMessageComponent, HttpMessageComponentId},
+            signature_base::{HttpSignatureBase, HttpSignatureHeaders},
+            signature_params::HttpSignatureParams,
+        };
+        use base64::{Engine as _, engine::general_purpose};
+        use kpqc_haetae::{mode2, mode3, mode5};
+        use sha2::{Digest, Sha256};
+
+        const SEED: [u8; 32] = [0x2a; 32];
+
+        fn mode_keypair(alg: &AlgorithmName) -> (Vec<u8>, Vec<u8>, usize) {
+            let (sk, vk, sig_len) = match alg {
+                AlgorithmName::Haetae2 => {
+                    let (sk, vk) = mode2::SigningKey::from_seed(&SEED);
+                    (
+                        sk.as_bytes().to_vec(),
+                        vk.as_bytes().to_vec(),
+                        mode2::SIGNATURE_BYTES,
+                    )
+                }
+                AlgorithmName::Haetae3 => {
+                    let (sk, vk) = mode3::SigningKey::from_seed(&SEED);
+                    (
+                        sk.as_bytes().to_vec(),
+                        vk.as_bytes().to_vec(),
+                        mode3::SIGNATURE_BYTES,
+                    )
+                }
+                AlgorithmName::Haetae5 => {
+                    let (sk, vk) = mode5::SigningKey::from_seed(&SEED);
+                    (
+                        sk.as_bytes().to_vec(),
+                        vk.as_bytes().to_vec(),
+                        mode5::SIGNATURE_BYTES,
+                    )
+                }
+                _ => unreachable!(),
+            };
+            (sk, vk, sig_len)
+        }
+
+        const ALGS: [AlgorithmName; 3] = [
+            AlgorithmName::Haetae2,
+            AlgorithmName::Haetae3,
+            AlgorithmName::Haetae5,
+        ];
+
+        #[test]
+        fn test_algorithm_names() {
+            for (alg, name) in [
+                (AlgorithmName::Haetae2, "haetae-2"),
+                (AlgorithmName::Haetae3, "haetae-3"),
+                (AlgorithmName::Haetae5, "haetae-5"),
+            ] {
+                assert_eq!(alg.as_str(), name);
+                assert_eq!(alg.to_string(), name);
+                assert_eq!(name.parse::<AlgorithmName>().unwrap(), alg);
+            }
+            assert!("haetae".parse::<AlgorithmName>().is_err());
+            assert!("HAETAE-2".parse::<AlgorithmName>().is_err());
+        }
+
+        #[test]
+        fn test_sign_verify_and_keys() {
+            for alg in ALGS {
+                let (sk_bytes, pk_bytes, sig_len) = mode_keypair(&alg);
+
+                let sk_seed = SecretKey::from_bytes(&alg, &SEED).unwrap();
+                let sk_raw = SecretKey::from_bytes(&alg, &sk_bytes).unwrap();
+                let pk = PublicKey::from_bytes(&alg, &pk_bytes).unwrap();
+
+                assert_eq!(sk_seed.public_key().alg(), alg);
+                assert_eq!(pk.alg(), alg);
+                assert_eq!(sk_seed.public_key().key_id(), pk.key_id());
+                assert_eq!(sk_raw.public_key().key_id(), pk.key_id());
+                assert_eq!(
+                    pk.key_id(),
+                    general_purpose::STANDARD.encode(Sha256::digest(&pk_bytes))
+                );
+
+                let data = b"HAETAE HTTP message signature test";
+                let signature = sk_seed.sign(data).unwrap();
+                assert_eq!(signature.len(), sig_len);
+                pk.verify(data, &signature).unwrap();
+                sk_raw.verify(data, &signature).unwrap();
+                assert!(pk.verify(b"tampered message", &signature).is_err());
+
+                // Hedged signing: a second signature differs and still verifies.
+                let signature2 = sk_raw.sign(data).unwrap();
+                assert_ne!(signature, signature2);
+                pk.verify(data, &signature2).unwrap();
+
+                let mut tampered = signature.clone();
+                tampered[0] ^= 0x01;
+                assert!(pk.verify(data, &tampered).is_err());
+                assert!(matches!(
+                    pk.verify(data, &signature[..signature.len() - 1]),
+                    Err(HttpSigError::ParseSignatureError(_))
+                ));
+            }
+        }
+
+        #[test]
+        fn test_invalid_inputs() {
+            for alg in ALGS {
+                let (sk_bytes, pk_bytes, _) = mode_keypair(&alg);
+
+                assert!(matches!(
+                    SecretKey::from_bytes(&alg, &sk_bytes[..sk_bytes.len() - 1]),
+                    Err(HttpSigError::ParsePrivateKeyError(_))
+                ));
+                assert!(matches!(
+                    SecretKey::from_bytes(&alg, &[0u8; 31]),
+                    Err(HttpSigError::ParsePrivateKeyError(_))
+                ));
+                assert!(matches!(
+                    PublicKey::from_bytes(&alg, &pk_bytes[..pk_bytes.len() - 1]),
+                    Err(HttpSigError::ParsePublicKeyError(_))
+                ));
+
+                for other in ALGS {
+                    if other == alg {
+                        continue;
+                    }
+                    assert!(SecretKey::from_bytes(&other, &sk_bytes).is_err());
+                    assert!(PublicKey::from_bytes(&other, &pk_bytes).is_err());
+                }
+            }
+        }
+
+        #[test]
+        fn test_http_signature_flow() {
+            let covered = [
+                HttpMessageComponentId::try_from("@method").unwrap(),
+                HttpMessageComponentId::try_from("date").unwrap(),
+            ];
+            let component_lines = [
+                r#""@method": POST"#,
+                r#""date": Tue, 20 Apr 2021 02:07:55 GMT"#,
+            ]
+            .iter()
+            .map(|line| HttpMessageComponent::try_from(*line).unwrap())
+            .collect::<Vec<_>>();
+
+            for alg in ALGS {
+                let (_, pk_bytes, _) = mode_keypair(&alg);
+                let sk = SecretKey::from_bytes(&alg, &SEED)
+                    .unwrap()
+                    .with_haetae_signing_mode(HaetaeSigningMode::Deterministic);
+                let pk = PublicKey::from_bytes(&alg, &pk_bytes).unwrap();
+
+                let mut params = HttpSignatureParams::try_new(&covered).unwrap();
+                params.set_created(1618884473);
+                params.set_key_info(&sk);
+                assert_eq!(params.alg.as_deref(), Some(alg.as_str()));
+                assert_eq!(params.keyid.as_deref(), Some(pk.key_id().as_str()));
+
+                let base = HttpSignatureBase::try_new(&component_lines, &params).unwrap();
+                let headers = base.build_signature_headers(&sk, Some("sig1")).unwrap();
+                assert_eq!(
+                    headers.signature_input_header_value(),
+                    format!("sig1={params}")
+                );
+                let headers_again = base.build_signature_headers(&sk, Some("sig1")).unwrap();
+                assert_eq!(
+                    headers.signature_header_value(),
+                    headers_again.signature_header_value()
+                );
+
+                let header_map = HttpSignatureHeaders::try_parse(
+                    &headers.signature_header_value(),
+                    &headers.signature_input_header_value(),
+                )
+                .unwrap();
+                let received = header_map.get("sig1").unwrap();
+                let received_base =
+                    HttpSignatureBase::try_new(&component_lines, received.signature_params())
+                        .unwrap();
+                assert_eq!(received_base.as_bytes(), base.as_bytes());
+                received_base
+                    .verify_signature_headers(&pk, received)
+                    .unwrap();
+            }
+        }
+
+        fn haetae_oid(alg: &AlgorithmName) -> &'static str {
+            match alg {
+                AlgorithmName::Haetae2 => algorithm_oids::Haetae2,
+                AlgorithmName::Haetae3 => algorithm_oids::Haetae3,
+                AlgorithmName::Haetae5 => algorithm_oids::Haetae5,
+                _ => unreachable!(),
+            }
+        }
+
+        fn haetae_info(alg: &AlgorithmName) -> (&'static str, usize, usize, usize) {
+            match alg {
+                AlgorithmName::Haetae2 => (
+                    "HAETAE-2",
+                    mode2::SECRET_KEY_BYTES,
+                    mode2::PUBLIC_KEY_BYTES,
+                    mode2::SIGNATURE_BYTES,
+                ),
+                AlgorithmName::Haetae3 => (
+                    "HAETAE-3",
+                    mode3::SECRET_KEY_BYTES,
+                    mode3::PUBLIC_KEY_BYTES,
+                    mode3::SIGNATURE_BYTES,
+                ),
+                AlgorithmName::Haetae5 => (
+                    "HAETAE-5",
+                    mode5::SECRET_KEY_BYTES,
+                    mode5::PUBLIC_KEY_BYTES,
+                    mode5::SIGNATURE_BYTES,
+                ),
+                _ => unreachable!(),
+            }
+        }
+
+        fn der_tlv(tag: u8, contents: &[u8]) -> Vec<u8> {
+            let mut out = vec![tag];
+            let len = contents.len();
+            if len < 0x80 {
+                out.push(len as u8);
+            } else {
+                let bytes = len.to_be_bytes();
+                let first = bytes.iter().position(|&b| b != 0).unwrap();
+                let len_bytes = &bytes[first..];
+                out.push(0x80 | len_bytes.len() as u8);
+                out.extend_from_slice(len_bytes);
+            }
+            out.extend_from_slice(contents);
+            out
+        }
+
+        /// Expected BouncyCastle-compatible HAETAE PKCS#8 layout: the outer
+        /// privateKey OCTET STRING contains a DER OCTET STRING wrapping the raw
+        /// `SigningKey::as_bytes()` encoding, with no AlgorithmIdentifier params.
+        fn expected_haetae_pkcs8_der(oid: &str, raw_sk: &[u8]) -> Vec<u8> {
+            let oid_tlv = ObjectIdentifier::new_unwrap(oid).to_der().unwrap();
+            let algorithm = der_tlv(0x30, &oid_tlv);
+            let inner_octet = der_tlv(0x04, raw_sk);
+            let outer_private_key = der_tlv(0x04, &inner_octet);
+            let version = der_tlv(0x02, &[0x00]);
+            let mut body = Vec::new();
+            body.extend_from_slice(&version);
+            body.extend_from_slice(&algorithm);
+            body.extend_from_slice(&outer_private_key);
+            der_tlv(0x30, &body)
+        }
+
+        /// Expected BouncyCastle-compatible HAETAE SPKI layout: the BIT STRING
+        /// contains a DER OCTET STRING wrapping the raw `VerifyingKey::as_bytes()`
+        /// encoding, with no AlgorithmIdentifier params.
+        fn expected_haetae_spki_der(oid: &str, raw_pk: &[u8]) -> Vec<u8> {
+            let oid_tlv = ObjectIdentifier::new_unwrap(oid).to_der().unwrap();
+            let algorithm = der_tlv(0x30, &oid_tlv);
+            let inner_octet = der_tlv(0x04, raw_pk);
+            let mut bit_string = vec![0x00];
+            bit_string.extend_from_slice(&inner_octet);
+            let subject_public_key = der_tlv(0x03, &bit_string);
+            let mut body = Vec::new();
+            body.extend_from_slice(&algorithm);
+            body.extend_from_slice(&subject_public_key);
+            der_tlv(0x30, &body)
+        }
+
+        #[test]
+        fn test_haetae_export_import_bc_encoding() {
+            use crate::crypto::KeyIdFormat;
+
+            let data = b"HAETAE PEM/DER round trip";
+            for alg in ALGS {
+                let (raw_sk, raw_pk, sig_len) = mode_keypair(&alg);
+                let oid = haetae_oid(&alg);
+                let expected_sk_der = expected_haetae_pkcs8_der(oid, &raw_sk);
+                let expected_pk_der = expected_haetae_spki_der(oid, &raw_pk);
+
+                let sk = SecretKey::from_bytes(&alg, &SEED).unwrap();
+                let sk_raw = SecretKey::from_bytes(&alg, &raw_sk).unwrap();
+                let pk = PublicKey::from_bytes(&alg, &raw_pk).unwrap();
+                assert_eq!(
+                    sk.haetae_signing_mode(),
+                    Some(HaetaeSigningMode::Randomized)
+                );
+                assert_eq!(
+                    sk_raw.haetae_signing_mode(),
+                    Some(HaetaeSigningMode::Randomized)
+                );
+
+                assert_eq!(sk.to_der().unwrap(), expected_sk_der);
+                assert_eq!(sk_raw.to_der().unwrap(), expected_sk_der);
+                assert_eq!(pk.to_der().unwrap(), expected_pk_der);
+                assert_eq!(
+                    sk.to_pem().unwrap(),
+                    pem_from_der("PRIVATE KEY", &expected_sk_der)
+                );
+                assert_eq!(
+                    pk.to_pem().unwrap(),
+                    pem_from_der("PUBLIC KEY", &expected_pk_der)
+                );
+                assert!(!sk.to_pem().unwrap().contains('\r'));
+                assert!(!pk.to_pem().unwrap().contains('\r'));
+
+                let pki = PrivateKeyInfo::from_der(&expected_sk_der).unwrap();
+                assert_eq!(pki.algorithm.oid.to_string(), oid);
+                assert!(pki.algorithm.parameters.is_none());
+                assert_eq!(pki.private_key, der_tlv(0x04, &raw_sk).as_slice());
+                let inner_sk = OctetStringRef::from_der(pki.private_key).unwrap();
+                assert_eq!(inner_sk.as_bytes(), raw_sk.as_slice());
+
+                let spki = SubjectPublicKeyInfoRef::from_der(&expected_pk_der).unwrap();
+                assert_eq!(spki.algorithm.oid.to_string(), oid);
+                assert!(spki.algorithm.parameters.is_none());
+                assert_eq!(spki.subject_public_key.unused_bits(), 0);
+                assert_eq!(
+                    spki.subject_public_key.as_bytes().unwrap(),
+                    der_tlv(0x04, &raw_pk).as_slice()
+                );
+                let inner_pk =
+                    OctetStringRef::from_der(spki.subject_public_key.as_bytes().unwrap()).unwrap();
+                assert_eq!(inner_pk.as_bytes(), raw_pk.as_slice());
+
+                let sk_from_der = SecretKey::from_der(&alg, &expected_sk_der).unwrap();
+                let sk_from_pem =
+                    SecretKey::from_pem(&alg, &pem_from_der("PRIVATE KEY", &expected_sk_der))
+                        .unwrap();
+                let pk_from_der = PublicKey::from_der(&alg, &expected_pk_der).unwrap();
+                let pk_from_pem =
+                    PublicKey::from_pem(&alg, &pem_from_der("PUBLIC KEY", &expected_pk_der))
+                        .unwrap();
+                assert_eq!(sk_from_der.to_der().unwrap(), expected_sk_der);
+                assert_eq!(sk_from_pem.to_der().unwrap(), expected_sk_der);
+                assert_eq!(pk_from_der.to_der().unwrap(), expected_pk_der);
+                assert_eq!(pk_from_pem.to_der().unwrap(), expected_pk_der);
+                assert_eq!(
+                    sk_from_der.haetae_signing_mode(),
+                    Some(HaetaeSigningMode::Randomized)
+                );
+                assert_eq!(
+                    sk_from_pem.haetae_signing_mode(),
+                    Some(HaetaeSigningMode::Randomized)
+                );
+
+                for format in [KeyIdFormat::Sha256, KeyIdFormat::Sha3, KeyIdFormat::Blake3] {
+                    let expected = pk.key_id_with_format(format);
+                    assert_eq!(sk.public_key().key_id_with_format(format), expected);
+                    assert_eq!(sk_raw.public_key().key_id_with_format(format), expected);
+                    assert_eq!(
+                        sk_from_der.public_key().key_id_with_format(format),
+                        expected
+                    );
+                    assert_eq!(
+                        sk_from_pem.public_key().key_id_with_format(format),
+                        expected
+                    );
+                    assert_eq!(pk_from_der.key_id_with_format(format), expected);
+                    assert_eq!(pk_from_pem.key_id_with_format(format), expected);
+                }
+
+                let signature = sk_from_pem.sign(data).unwrap();
+                assert_eq!(signature.len(), sig_len);
+                pk_from_der.verify(data, &signature).unwrap();
+            }
+        }
+
+        #[test]
+        fn test_haetae_signing_modes_and_deterministic_vectors() {
+            let data = b"HAETAE deterministic signing vector";
+            for alg in ALGS {
+                let (raw_sk, raw_pk, sig_len) = mode_keypair(&alg);
+                let expected_digest = match alg {
+                    AlgorithmName::Haetae2 => {
+                        "8557c91ae3a72c3ea5c937c998213b978b3ab7ff68b4f9e7d7acbd49a9c31011"
+                    }
+                    AlgorithmName::Haetae3 => {
+                        "b1a57acc411cb0289a5a8b07721f8d310b551615abac9a9df6e7d0248fc09247"
+                    }
+                    AlgorithmName::Haetae5 => {
+                        "b6bb694bbc0d63b8429d47910685d1072a748f9154e5a5cd3e67c2d659ea3be0"
+                    }
+                    _ => unreachable!(),
+                };
+                let pk = PublicKey::from_bytes(&alg, &raw_pk).unwrap();
+                let sk = SecretKey::from_bytes(&alg, &SEED).unwrap();
+                assert_eq!(
+                    sk.haetae_signing_mode(),
+                    Some(HaetaeSigningMode::Randomized)
+                );
+
+                let sk_det = sk
+                    .clone()
+                    .with_haetae_signing_mode(HaetaeSigningMode::Deterministic);
+                assert_eq!(
+                    sk_det.haetae_signing_mode(),
+                    Some(HaetaeSigningMode::Deterministic)
+                );
+                let sk_det_clone = sk_det.clone();
+                assert_eq!(
+                    sk_det_clone.haetae_signing_mode(),
+                    Some(HaetaeSigningMode::Deterministic)
+                );
+                assert_eq!(
+                    sk.haetae_signing_mode(),
+                    Some(HaetaeSigningMode::Randomized)
+                );
+
+                let signature = sk_det.sign(data).unwrap();
+                let signature_again = sk_det_clone.sign(data).unwrap();
+                assert_eq!(signature, signature_again);
+                assert_eq!(signature.len(), sig_len);
+                assert_eq!(
+                    hex::encode(Sha256::digest(&signature)),
+                    expected_digest,
+                    "{alg:?}: deterministic signature digest changed"
+                );
+                pk.verify(data, &signature).unwrap();
+
+                let sk_raw_det = SecretKey::from_bytes(&alg, &raw_sk)
+                    .unwrap()
+                    .with_haetae_signing_mode(HaetaeSigningMode::Deterministic);
+                assert_eq!(sk_raw_det.sign(data).unwrap(), signature);
+
+                let randomized_1 = sk.sign(data).unwrap();
+                let randomized_2 = sk.sign(data).unwrap();
+                assert_eq!(randomized_1.len(), sig_len);
+                assert_eq!(randomized_2.len(), sig_len);
+                assert_ne!(randomized_1, randomized_2);
+                assert_ne!(randomized_1, signature);
+                pk.verify(data, &randomized_1).unwrap();
+                pk.verify(data, &randomized_2).unwrap();
+
+                let randomized_again = sk_det
+                    .clone()
+                    .with_haetae_signing_mode(HaetaeSigningMode::Randomized);
+                assert_eq!(
+                    randomized_again.haetae_signing_mode(),
+                    Some(HaetaeSigningMode::Randomized)
+                );
+                let signature_random = randomized_again.sign(data).unwrap();
+                pk.verify(data, &signature_random).unwrap();
+                assert_ne!(signature_random, signature);
+
+                let deterministic_after_import =
+                    SecretKey::from_der(&alg, &sk_det.to_der().unwrap()).unwrap();
+                assert_eq!(
+                    deterministic_after_import.haetae_signing_mode(),
+                    Some(HaetaeSigningMode::Randomized)
+                );
+            }
+
+            let ed = SecretKey::from_pem(&AlgorithmName::Ed25519, EDDSA_SECRET_KEY).unwrap();
+            assert_eq!(ed.haetae_signing_mode(), None);
+            let ed = ed.with_haetae_signing_mode(HaetaeSigningMode::Deterministic);
+            assert_eq!(ed.haetae_signing_mode(), None);
+        }
+
+        #[test]
+        fn test_haetae_upstream_interop() {
+            macro_rules! check_interop {
+                ($alg:expr, $mode:ident) => {{
+                    let data = b"HAETAE upstream interoperability";
+                    let (raw_sk, raw_pk, sig_len) = mode_keypair(&$alg);
+                    let (upstream_sk, upstream_pk) =
+                        kpqc_haetae::$mode::SigningKey::from_seed(&SEED);
+                    assert_eq!(upstream_sk.as_bytes().as_slice(), raw_sk.as_slice());
+                    assert_eq!(upstream_pk.as_bytes().as_slice(), raw_pk.as_slice());
+
+                    let our_sk = SecretKey::from_bytes(&$alg, &SEED).unwrap();
+                    let our_pk = PublicKey::from_bytes(&$alg, &raw_pk).unwrap();
+
+                    let upstream_randomized = upstream_sk.sign(data, b"").unwrap();
+                    assert_eq!(upstream_randomized.as_bytes().len(), sig_len);
+                    our_pk.verify(data, upstream_randomized.as_bytes()).unwrap();
+
+                    let our_randomized = our_sk.sign(data).unwrap();
+                    let upstream_randomized_signature = kpqc_haetae::$mode::Signature::from_bytes(
+                        our_randomized.as_slice().try_into().unwrap(),
+                    );
+                    upstream_pk
+                        .verify(data, b"", &upstream_randomized_signature)
+                        .unwrap();
+                    assert!(
+                        upstream_pk
+                            .verify(data, b"context", &upstream_randomized_signature)
+                            .is_err()
+                    );
+
+                    let upstream_deterministic = upstream_sk
+                        .sign_with_rnd(data, b"", &[0u8; kpqc_haetae::params::SEEDBYTES])
+                        .unwrap();
+                    let our_deterministic = our_sk
+                        .clone()
+                        .with_haetae_signing_mode(HaetaeSigningMode::Deterministic)
+                        .sign(data)
+                        .unwrap();
+                    assert_eq!(our_deterministic, upstream_deterministic.as_bytes());
+                    our_pk
+                        .verify(data, upstream_deterministic.as_bytes())
+                        .unwrap();
+                    let upstream_deterministic_signature =
+                        kpqc_haetae::$mode::Signature::from_bytes(
+                            our_deterministic.as_slice().try_into().unwrap(),
+                        );
+                    upstream_pk
+                        .verify(data, b"", &upstream_deterministic_signature)
+                        .unwrap();
+                }};
+            }
+
+            check_interop!(AlgorithmName::Haetae2, mode2);
+            check_interop!(AlgorithmName::Haetae3, mode3);
+            check_interop!(AlgorithmName::Haetae5, mode5);
+        }
+
+        #[test]
+        fn test_haetae_cross_mode_rejection() {
+            let data = b"HAETAE cross-mode rejection";
+            for alg in ALGS {
+                let (raw_sk, raw_pk, _) = mode_keypair(&alg);
+                let oid = haetae_oid(&alg);
+                let sk_der = SecretKey::from_bytes(&alg, &SEED)
+                    .unwrap()
+                    .to_der()
+                    .unwrap();
+                let pk_der = PublicKey::from_bytes(&alg, &raw_pk)
+                    .unwrap()
+                    .to_der()
+                    .unwrap();
+                assert_eq!(sk_der, expected_haetae_pkcs8_der(oid, &raw_sk));
+                let sk = SecretKey::from_bytes(&alg, &SEED).unwrap();
+                let signature_det = sk
+                    .clone()
+                    .with_haetae_signing_mode(HaetaeSigningMode::Deterministic)
+                    .sign(data)
+                    .unwrap();
+                let signature_rand = sk.sign(data).unwrap();
+
+                for other in ALGS {
+                    if other == alg {
+                        continue;
+                    }
+                    let (_, other_raw_pk, _) = mode_keypair(&other);
+                    let other_pk = PublicKey::from_bytes(&other, &other_raw_pk).unwrap();
+                    let (label, _, _, other_sig_len) = haetae_info(&other);
+                    for signature in [&signature_det, &signature_rand] {
+                        let err = other_pk.verify(data, signature).unwrap_err();
+                        let expected = format!(
+                            "{label} signature must be {other_sig_len} bytes, got {} bytes",
+                            signature.len()
+                        );
+                        assert!(
+                            matches!(&err, HttpSigError::ParseSignatureError(message) if message == &expected),
+                            "unexpected error for {alg:?} under {label}: {err:?}"
+                        );
+                    }
+                    let err = SecretKey::from_der(&other, &sk_der).unwrap_err();
+                    assert!(matches!(
+                        &err,
+                        HttpSigError::ParsePrivateKeyError(message) if message == "Algorithm mismatch"
+                    ));
+                    let err = PublicKey::from_der(&other, &pk_der).unwrap_err();
+                    assert!(matches!(
+                        &err,
+                        HttpSigError::ParsePublicKeyError(message) if message == "Algorithm mismatch"
+                    ));
+                    let (label, sk_len, pk_len, _) = haetae_info(&other);
+                    let err = SecretKey::from_bytes(&other, &raw_sk).unwrap_err();
+                    let expected = format!(
+                        "{label} private key must be a 32-byte seed or {sk_len} raw bytes, got {} bytes",
+                        raw_sk.len()
+                    );
+                    assert!(matches!(
+                        &err,
+                        HttpSigError::ParsePrivateKeyError(message) if message == &expected
+                    ));
+                    let err = PublicKey::from_bytes(&other, &raw_pk).unwrap_err();
+                    let expected = format!(
+                        "{label} public key must be {pk_len} bytes, got {} bytes",
+                        raw_pk.len()
+                    );
+                    assert!(matches!(
+                        &err,
+                        HttpSigError::ParsePublicKeyError(message) if message == &expected
+                    ));
+                }
+            }
+        }
+
+        #[test]
+        fn test_haetae_invalid_inputs_exact_errors() {
+            let data = b"HAETAE invalid inputs";
+            for alg in ALGS {
+                let (raw_sk, raw_pk, sig_len) = mode_keypair(&alg);
+                let (label, sk_len, pk_len, _) = haetae_info(&alg);
+                let oid = haetae_oid(&alg);
+
+                let err = SecretKey::from_bytes(&alg, &[0u8; 31]).unwrap_err();
+                let expected = format!(
+                    "{label} private key must be a 32-byte seed or {sk_len} raw bytes, got 31 bytes"
+                );
+                assert!(matches!(
+                    &err,
+                    HttpSigError::ParsePrivateKeyError(message) if message == &expected
+                ));
+                let err = SecretKey::from_bytes(&alg, &vec![0u8; sk_len - 1]).unwrap_err();
+                let expected = format!(
+                    "{label} private key must be a 32-byte seed or {sk_len} raw bytes, got {} bytes",
+                    sk_len - 1
+                );
+                assert!(matches!(
+                    &err,
+                    HttpSigError::ParsePrivateKeyError(message) if message == &expected
+                ));
+                let err = PublicKey::from_bytes(&alg, &vec![0u8; pk_len - 1]).unwrap_err();
+                let expected = format!(
+                    "{label} public key must be {pk_len} bytes, got {} bytes",
+                    pk_len - 1
+                );
+                assert!(matches!(
+                    &err,
+                    HttpSigError::ParsePublicKeyError(message) if message == &expected
+                ));
+
+                let pk = PublicKey::from_bytes(&alg, &raw_pk).unwrap();
+                let sk = SecretKey::from_bytes(&alg, &SEED).unwrap();
+                let signature = sk.sign(data).unwrap();
+                assert_eq!(signature.len(), sig_len);
+                let err = pk
+                    .verify(data, &signature[..signature.len() - 1])
+                    .unwrap_err();
+                let expected = format!(
+                    "{label} signature must be {sig_len} bytes, got {} bytes",
+                    sig_len - 1
+                );
+                assert!(matches!(
+                    &err,
+                    HttpSigError::ParseSignatureError(message) if message == &expected
+                ));
+
+                // Bare raw private key in PKCS#8 (missing inner OCTET STRING).
+                let bare_sk_der = pkcs8_der_with(oid, None, &raw_sk);
+                assert!(SecretKey::from_der(&alg, &bare_sk_der).is_err());
+
+                // Bare raw public key in SPKI BIT STRING (missing inner OCTET STRING).
+                let bare_pk_der = spki_der_with(oid, None, &raw_pk);
+                assert!(PublicKey::from_der(&alg, &bare_pk_der).is_err());
+
+                // Correctly nested OCTET STRING carrying the wrong raw length.
+                let short_sk_der = OctetStringRef::new(&raw_sk[..raw_sk.len() - 1])
+                    .unwrap()
+                    .to_der()
+                    .unwrap();
+                let der = pkcs8_der_with(oid, None, &short_sk_der);
+                let err = SecretKey::from_der(&alg, &der).unwrap_err();
+                let expected = format!(
+                    "{label} raw private key must be {sk_len} bytes, got {} bytes",
+                    sk_len - 1
+                );
+                assert!(matches!(
+                    &err,
+                    HttpSigError::ParsePrivateKeyError(message) if message == &expected
+                ));
+                let short_pk_der = OctetStringRef::new(&raw_pk[..raw_pk.len() - 1])
+                    .unwrap()
+                    .to_der()
+                    .unwrap();
+                let der = spki_der_with(oid, None, &short_pk_der);
+                let err = PublicKey::from_der(&alg, &der).unwrap_err();
+                let expected = format!(
+                    "{label} public key must be {pk_len} bytes, got {} bytes",
+                    pk_len - 1
+                );
+                assert!(matches!(
+                    &err,
+                    HttpSigError::ParsePublicKeyError(message) if message == &expected
+                ));
+                let one_byte_pk = OctetStringRef::new(&[0u8]).unwrap().to_der().unwrap();
+                let der = spki_der_with(oid, None, &one_byte_pk);
+                let err = PublicKey::from_der(&alg, &der).unwrap_err();
+                let expected = format!("{label} public key must be {pk_len} bytes, got 1 bytes");
+                assert!(matches!(
+                    &err,
+                    HttpSigError::ParsePublicKeyError(message) if message == &expected
+                ));
+
+                // The wrapped value must itself be a DER OCTET STRING.
+                let non_octet = [0x02u8, 0x01, 0x00];
+                let der = pkcs8_der_with(oid, None, &non_octet);
+                let err = SecretKey::from_der(&alg, &der).unwrap_err();
+                assert!(matches!(
+                    &err,
+                    HttpSigError::ParsePrivateKeyError(message)
+                        if message.starts_with("Error decoding HAETAE private key: ")
+                ));
+                let der = spki_der_with(oid, None, &non_octet);
+                let err = PublicKey::from_der(&alg, &der).unwrap_err();
+                assert!(matches!(
+                    &err,
+                    HttpSigError::ParsePublicKeyError(message)
+                        if message.starts_with("Error decoding HAETAE public key: ")
+                ));
+
+                // Trailing bytes after the inner OCTET STRING are rejected.
+                let mut trailing_sk = OctetStringRef::new(&raw_sk).unwrap().to_der().unwrap();
+                trailing_sk.push(0);
+                let der = pkcs8_der_with(oid, None, &trailing_sk);
+                let err = SecretKey::from_der(&alg, &der).unwrap_err();
+                assert!(matches!(
+                    &err,
+                    HttpSigError::ParsePrivateKeyError(message)
+                        if message.starts_with("Error decoding HAETAE private key: ")
+                ));
+                let mut trailing_pk = OctetStringRef::new(&raw_pk).unwrap().to_der().unwrap();
+                trailing_pk.push(0);
+                let der = spki_der_with(oid, None, &trailing_pk);
+                let err = PublicKey::from_der(&alg, &der).unwrap_err();
+                assert!(matches!(
+                    &err,
+                    HttpSigError::ParsePublicKeyError(message)
+                        if message.starts_with("Error decoding HAETAE public key: ")
+                ));
+
+                // A double-wrapped OCTET STRING carries the wrong raw length.
+                let inner_sk_der = OctetStringRef::new(&raw_sk).unwrap().to_der().unwrap();
+                let double_wrapped = OctetStringRef::new(&inner_sk_der)
+                    .unwrap()
+                    .to_der()
+                    .unwrap();
+                let der = pkcs8_der_with(oid, None, &double_wrapped);
+                let err = SecretKey::from_der(&alg, &der).unwrap_err();
+                let expected = format!(
+                    "{label} raw private key must be {sk_len} bytes, got {} bytes",
+                    inner_sk_der.len()
+                );
+                assert!(matches!(
+                    &err,
+                    HttpSigError::ParsePrivateKeyError(message) if message == &expected
+                ));
+
+                // Trailing bytes outside the enclosing PKCS#8/SPKI structure.
+                let mut trailing = expected_haetae_pkcs8_der(oid, &raw_sk);
+                trailing.push(0);
+                assert!(SecretKey::from_der(&alg, &trailing).is_err());
+                let mut trailing = expected_haetae_spki_der(oid, &raw_pk);
+                trailing.push(0);
+                assert!(PublicKey::from_der(&alg, &trailing).is_err());
+            }
         }
     }
 }
