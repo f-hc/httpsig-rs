@@ -118,7 +118,7 @@ pub(super) fn build_derived_component(
                 return Err(HttpSigError::InvalidComponent(
                     "query-param derived component requires name parameter".to_string(),
                 ));
-            };
+            }
             let name = name.unwrap();
             let kvs = field_values
                 .iter()
@@ -236,10 +236,10 @@ mod tests {
         for (id, value, name) in tuples {
             let comp = HttpMessageComponent::try_from(format!("{id}: {value}").as_ref()).unwrap();
             assert_eq!(comp.id.name, HttpMessageComponentName::Derived(name));
-            if !id.contains(';') {
-                assert_eq!(comp.id.params.0, IndexSet::default());
-            } else {
+            if id.contains(';') {
                 assert!(!comp.id.params.0.is_empty());
+            } else {
+                assert_eq!(comp.id.params.0, IndexSet::default());
             }
             assert_eq!(comp.value.as_field_value(), value);
             assert_eq!(comp.value.key(), None);
@@ -286,10 +286,10 @@ mod tests {
                 comp.id.name,
                 HttpMessageComponentName::HttpField(inner_name.to_string())
             );
-            if !id.contains(';') {
-                assert_eq!(comp.id.params.0, IndexSet::default());
-            } else {
+            if id.contains(';') {
                 assert!(!comp.id.params.0.is_empty());
+            } else {
+                assert_eq!(comp.id.params.0, IndexSet::default());
             }
             assert_eq!(comp.value.as_field_value(), value);
             assert_eq!(comp.to_string(), format!("{id}: {value}"));

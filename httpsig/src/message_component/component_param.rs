@@ -94,7 +94,9 @@ impl TryFrom<&sfv::Parameters> for HttpMessageComponentParams {
 }
 impl std::fmt::Display for HttpMessageComponentParams {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if !self.0.is_empty() {
+        if self.0.is_empty() {
+            Ok(())
+        } else {
             write!(
                 f,
                 ";{}",
@@ -104,8 +106,6 @@ impl std::fmt::Display for HttpMessageComponentParams {
                     .collect::<Vec<String>>()
                     .join(";")
             )
-        } else {
-            Ok(())
         }
     }
 }
@@ -168,9 +168,9 @@ pub(super) fn handle_params_key_into(
         })
         .collect::<Option<Vec<_>>>()
         .ok_or_else(|| {
-            HttpSigError::InvalidComponentParam(format!(
-                "Failed to serialize structured field value"
-            ))
+            HttpSigError::InvalidComponentParam(
+                "Failed to serialize structured field value".to_string(),
+            )
         })?;
 
     Ok(found_entries)

@@ -37,10 +37,10 @@ use ml_dsa::{
 
 #[cfg(feature = "rsa-signature")]
 use rsa::{
-    RsaPrivateKey, RsaPublicKey,
+    PrivateKey as RsaPrivateKey, PublicKey as RsaPublicKey,
     pkcs1::{DecodeRsaPrivateKey, DecodeRsaPublicKey, EncodeRsaPrivateKey, EncodeRsaPublicKey},
     pkcs1v15, pss,
-    signature::{Keypair, RandomizedSigner, SignatureEncoding, Verifier},
+    signature::{RandomizedSigner, SignatureEncoding},
 };
 
 #[allow(non_upper_case_globals, dead_code)]
@@ -63,13 +63,13 @@ mod algorithm_oids {
     /// OID for `id-ml-dsa-87`
     pub const MlDsa87: &str = "2.16.840.1.101.3.4.3.19";
     #[cfg(feature = "haetae-signature")]
-    /// BouncyCastle OID for HAETAE mode 2
+    /// `BouncyCastle` OID for HAETAE mode 2
     pub const Haetae2: &str = "1.3.6.1.4.1.22554.2.18.1";
     #[cfg(feature = "haetae-signature")]
-    /// BouncyCastle OID for HAETAE mode 3
+    /// `BouncyCastle` OID for HAETAE mode 3
     pub const Haetae3: &str = "1.3.6.1.4.1.22554.2.18.2";
     #[cfg(feature = "haetae-signature")]
-    /// BouncyCastle OID for HAETAE mode 5
+    /// `BouncyCastle` OID for HAETAE mode 5
     pub const Haetae5: &str = "1.3.6.1.4.1.22554.2.18.3";
 }
 #[allow(non_upper_case_globals, dead_code)]
@@ -343,7 +343,7 @@ macro_rules! define_haetae_mode {
             }
 
             /// `kpqc_haetae` signing keys are not `Clone`; copy the raw encoding.
-            pub fn clone(key: &SigningKey) -> SigningKey {
+            pub const fn clone(key: &SigningKey) -> SigningKey {
                 SigningKey::from_bytes(*key.as_bytes())
             }
         }
@@ -611,12 +611,12 @@ impl SecretKey {
                 let ec_private = sec1::EcPrivateKey::try_from(pki.private_key).map_err(|e| {
                     HttpSigError::ParsePrivateKeyError(format!("Error decoding EcPrivateKey: {e}"))
                 })?;
-                if let Some(params) = ec_private.parameters {
-                    if params.named_curve() != Some(curve_oid) {
-                        return Err(HttpSigError::ParsePrivateKeyError(
-                            "EC private key parameters do not match the PKCS#8 curve".to_string(),
-                        ));
-                    }
+                if let Some(params) = ec_private.parameters
+                    && params.named_curve() != Some(curve_oid)
+                {
+                    return Err(HttpSigError::ParsePrivateKeyError(
+                        "EC private key parameters do not match the PKCS#8 curve".to_string(),
+                    ));
                 }
                 match algorithm_name {
                     AlgorithmName::EcdsaP256Sha256 => {
@@ -858,7 +858,7 @@ impl SecretKey {
             return Err(HttpSigError::ParsePrivateKeyError(
                 "Invalid tag".to_string(),
             ));
-        };
+        }
         Self::from_der(alg, doc.as_bytes())
     }
 
@@ -1441,7 +1441,7 @@ impl PublicKey {
 
     /// Convert from PEM string.
     ///
-    /// Accepts unencrypted `PUBLIC KEY` SubjectPublicKeyInfo PEM. The payload is
+    /// Accepts unencrypted `PUBLIC KEY` `SubjectPublicKeyInfo` PEM. The payload is
     /// decoded with [`PublicKey::from_der`].
     pub fn from_pem(alg: &AlgorithmName, pem: &str) -> HttpSigResult<Self> {
         let (tag, doc) = Document::from_pem(pem)
@@ -1458,7 +1458,7 @@ impl PublicKey {
     ///   uncompressed SEC1 point in the `BIT STRING`.
     /// - Ed25519 keys use the RFC 8410 raw 32-byte key.
     /// - RSA keys use standard SPKI with a PKCS#1 `RSAPublicKey` payload.
-    /// - ML-DSA keys use RFC 9881 SubjectPublicKeyInfo.
+    /// - ML-DSA keys use RFC 9881 `SubjectPublicKeyInfo`.
     /// - HAETAE keys use the BouncyCastle-compatible OIDs
     ///   `1.3.6.1.4.1.22554.2.18.1` (mode 2), `.2` (mode 3), and `.3` (mode 5)
     ///   with no parameters and a nested DER `OCTET STRING` wrapping the raw
@@ -1501,7 +1501,7 @@ impl PublicKey {
         }
     }
 
-    /// Encode the public key as a `PUBLIC KEY` SubjectPublicKeyInfo PEM string.
+    /// Encode the public key as a `PUBLIC KEY` `SubjectPublicKeyInfo` PEM string.
     ///
     /// Uses LF line endings. The payload is the same as [`PublicKey::to_der`].
     pub fn to_pem(&self) -> HttpSigResult<String> {
@@ -1605,17 +1605,15 @@ impl super::VerifyingKey for PublicKey {
             Self::EcdsaP384Sha384(vk) => vk.to_encoded_point(true).as_bytes().to_vec(),
             Self::Ed25519(vk) => vk.as_ref().to_vec(),
             #[cfg(feature = "rsa-signature")]
-            Self::RsaV1_5Sha256(vk) => vk
-                .as_ref()
-                .to_pkcs1_der()
-                .map(|der| der.as_bytes().to_vec())
-                .unwrap_or_else(|_| b"rsa-der-serialization-failed".to_vec()),
+            Self::RsaV1_5Sha256(vk) => vk.as_ref().to_pkcs1_der().map_or_else(
+                |_| b"rsa-der-serialization-failed".to_vec(),
+                |der| der.as_bytes().to_vec(),
+            ),
             #[cfg(feature = "rsa-signature")]
-            Self::RsaPssSha512(vk) => vk
-                .as_ref()
-                .to_pkcs1_der()
-                .map(|der| der.as_bytes().to_vec())
-                .unwrap_or_else(|_| b"rsa-der-serialization-failed".to_vec()),
+            Self::RsaPssSha512(vk) => vk.as_ref().to_pkcs1_der().map_or_else(
+                |_| b"rsa-der-serialization-failed".to_vec(),
+                |der| der.as_bytes().to_vec(),
+            ),
             #[cfg(feature = "mldsa-signature")]
             Self::MlDsa44(vk) => vk.encode().to_vec(),
             #[cfg(feature = "mldsa-signature")]
@@ -2404,7 +2402,7 @@ tQIDAQAB
             let mut extended = valid.clone();
             extended.push(0);
             malformed.push(extended);
-            let mut flipped = valid.clone();
+            let mut flipped = valid;
             flipped[0] ^= 0x01;
             malformed.push(flipped);
             for signature in malformed {
@@ -2594,7 +2592,7 @@ tQIDAQAB
             }
         }
 
-        fn check_pem_and_der<P>(alg: AlgorithmName, seed: &[u8])
+        fn check_pem_and_der<P>(alg: &AlgorithmName, seed: &[u8])
         where
             P: MlDsaParams
                 + ml_dsa::pkcs8::spki::AssociatedAlgorithmIdentifier<
@@ -2629,8 +2627,8 @@ tQIDAQAB
             assert_eq!(sk_from_pem.public_key().key_id(), pk_from_bytes.key_id());
             assert_eq!(pk_from_der.key_id(), pk_from_bytes.key_id());
             assert_eq!(pk_from_pem.key_id(), pk_from_bytes.key_id());
-            assert_eq!(pk_from_der.alg(), alg);
-            assert_eq!(pk_from_pem.alg(), alg);
+            assert_eq!(pk_from_der.alg(), *alg);
+            assert_eq!(pk_from_pem.alg(), *alg);
             for format in [
                 crate::crypto::KeyIdFormat::Sha256,
                 crate::crypto::KeyIdFormat::Sha3,
@@ -2661,13 +2659,13 @@ tQIDAQAB
             for vector in vectors() {
                 match alg_for(&vector.algorithm) {
                     AlgorithmName::MlDsa44 => {
-                        check_pem_and_der::<MlDsa44>(AlgorithmName::MlDsa44, &vector.seed);
+                        check_pem_and_der::<MlDsa44>(&AlgorithmName::MlDsa44, &vector.seed);
                     }
                     AlgorithmName::MlDsa65 => {
-                        check_pem_and_der::<MlDsa65>(AlgorithmName::MlDsa65, &vector.seed);
+                        check_pem_and_der::<MlDsa65>(&AlgorithmName::MlDsa65, &vector.seed);
                     }
                     AlgorithmName::MlDsa87 => {
-                        check_pem_and_der::<MlDsa87>(AlgorithmName::MlDsa87, &vector.seed);
+                        check_pem_and_der::<MlDsa87>(&AlgorithmName::MlDsa87, &vector.seed);
                     }
                     _ => unreachable!(),
                 }
@@ -3030,7 +3028,7 @@ tQIDAQAB
                 let pk = PublicKey::from_bytes(&alg, &pk_bytes).unwrap();
 
                 let mut params = HttpSignatureParams::try_new(&covered).unwrap();
-                params.set_created(1618884473);
+                params.set_created(1_618_884_473);
                 params.set_key_info(&sk);
                 assert_eq!(params.alg.as_deref(), Some(alg.as_str()));
                 assert_eq!(params.keyid.as_deref(), Some(pk.key_id().as_str()));
@@ -3114,7 +3112,7 @@ tQIDAQAB
 
         /// Expected BouncyCastle-compatible HAETAE PKCS#8 layout: the outer
         /// privateKey OCTET STRING contains a DER OCTET STRING wrapping the raw
-        /// `SigningKey::as_bytes()` encoding, with no AlgorithmIdentifier params.
+        /// `SigningKey::as_bytes()` encoding, with no `AlgorithmIdentifier` params.
         fn expected_haetae_pkcs8_der(oid: &str, raw_sk: &[u8]) -> Vec<u8> {
             let oid_tlv = ObjectIdentifier::new_unwrap(oid).to_der().unwrap();
             let algorithm = der_tlv(0x30, &oid_tlv);
@@ -3130,7 +3128,7 @@ tQIDAQAB
 
         /// Expected BouncyCastle-compatible HAETAE SPKI layout: the BIT STRING
         /// contains a DER OCTET STRING wrapping the raw `VerifyingKey::as_bytes()`
-        /// encoding, with no AlgorithmIdentifier params.
+        /// encoding, with no `AlgorithmIdentifier` params.
         fn expected_haetae_spki_der(oid: &str, raw_pk: &[u8]) -> Vec<u8> {
             let oid_tlv = ObjectIdentifier::new_unwrap(oid).to_der().unwrap();
             let algorithm = der_tlv(0x30, &oid_tlv);

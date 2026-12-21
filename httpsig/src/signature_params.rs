@@ -34,7 +34,7 @@ pub struct HttpSignatureParams {
 }
 
 impl HttpSignatureParams {
-    /// Create new HttpSignatureParams object for the given covered components only with `created` current timestamp.
+    /// Create new `HttpSignatureParams` object for the given covered components only with `created` current timestamp.
     pub fn try_new(covered_components: &[HttpMessageComponentId]) -> HttpSigResult<Self> {
         let created = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -125,14 +125,12 @@ impl HttpSignatureParams {
     /// If `exp` field is not present, it always returns false.
     #[must_use]
     pub fn is_expired(&self) -> bool {
-        if let Some(exp) = self.expires {
+        self.expires.is_some_and(|exp| {
             exp < SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
                 .as_secs()
-        } else {
-            false
-        }
+        })
     }
 }
 
@@ -180,9 +178,8 @@ impl TryFrom<&ListEntry> for HttpSignatureParams {
                 "Invalid signature params".to_string(),
             ));
         }
-        let inner_list_with_params = match value {
-            ListEntry::InnerList(v) => v,
-            _ => unreachable!(),
+        let ListEntry::InnerList(inner_list_with_params) = value else {
+            unreachable!()
         };
         let covered_components = inner_list_with_params
             .items

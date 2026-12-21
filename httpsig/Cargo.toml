@@ -23,11 +23,11 @@ thiserror = { version = "2.0.18" }
 tracing = { version = "0.1.44" }
 rustc-hash = { version = "2.1.1" }
 indexmap = { version = "2.11.4" }
-rand = { version = "0.10.0" }
+rand = { version = "0.10.1" }
 
 # crypto
 pkcs8 = { version = "0.10.2", default-features = false, features = ["pem"] }
-spki = { version = "0.7.3", default-features = false, features = ["pem"] }
+spki = { version = "0.8.1", default-features = false, features = ["pem"] }
 sec1 = { version = "0.7.3", default-features = false, features = ["der"] }
 ed25519-compact = { version = "2.2.0", default-features = false, features = [
   "random",
@@ -50,12 +50,11 @@ blake3 = { version = "1.8.9", default-features = false, features = [
   "std",
   "pure",
 ] }
-bytes = { version = "1.11.1" }
 
 # rsa is optional
-rsa = { version = "0.10.0-rc.15", default-features = false, optional = true, features = [
+rsa = { version = "0.10.0", default-features = false, optional = true, features = [
   "encoding",
-  "sha2",
+  "pkcs1v15",
 ] }
 
 # ml-dsa is enabled by default via the mldsa-signature feature
@@ -68,12 +67,12 @@ ml-dsa = { version = "0.1.2", default-features = false, optional = true, feature
 kpqc-haetae = { path = "../../haetae/kpqc-haetae", optional = true }
 
 # encoding
-base64 = { version = "0.22.1" }
+base64 = { version = "0.23.1" }
 
 # for rfc8941 structured field values
-sfv = { version = "0.14.0" }
+sfv = { version = "0.17.0" }
 
 [dev-dependencies]
 rand-085 = { package = "rand", version = "0.8.5" } # testing only
 hex = { version = "0.4.3" }                        # testing only
-serde_json = { version = "1.0.145" }               # testing only
+serde_json = { version = "1.0.157" }               # testing only
