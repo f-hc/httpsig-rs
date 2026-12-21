@@ -6,7 +6,7 @@ description = "Implementation of IETF RFC 9421 of http message signatures"
 authors.workspace = true
 homepage.workspace = true
 repository.workspace = true
-license.workspace = true
+license-file.workspace = true
 readme.workspace = true
 rust-version.workspace = true
 
