@@ -11,15 +11,8 @@ This crates provides a basic library [httpsig](./httpsig) and [its extension](./
 ## Supported Signature Algorithms
 
 - [x] HMAC using SHA-256
-- [x] Ed25519
-- [x] ECDSA-P256 using SHA-256
-- [x] ECDSA-P384 using SHA-384
-- [x] RSASSA-PSS using SHA-512
-- [x] RSASSA-PKCS1-v1_5 using SHA-256
 - [x] ML-DSA-44, ML-DSA-65, and ML-DSA-87 (FIPS 204, [C2SP httpsig-pq v1.0.1](https://c2sp.org/httpsig-pq@v1.0.1))
 - [x] HAETAE-2, HAETAE-3, and HAETAE-5 (KpqC HAETAE 1.2.1)
-
-At this point, **RSA signature is non-default** due to [the problem related to the non-constant time operation](https://github.com/RustCrypto/RSA/issues/19), i.e., [Marvin Attack](https://people.redhat.com/~hkario/marvin/). If you want to use RSA signature, please enable the `rsa-signature` feature flag in your `Cargo.toml`.
 
 ML-DSA support is enabled by default through the `mldsa-signature` feature and requires Rust 1.87 or later. To build without it, disable default features:
 
@@ -83,23 +76,12 @@ let public_pem = pk.to_pem()?;
 ```
 
 - `from_der`/`from_pem` and `to_der`/`to_pem` are available on both `SecretKey` and `PublicKey`. PEM output uses LF line endings, and the requested `AlgorithmName` must match the encoded algorithm and curve.
-- ECDSA PKCS#8 uses the EC OID with named-curve parameters and a SEC1 `ECPrivateKey` payload (including the uncompressed public key); ECDSA SubjectPublicKeyInfo uses the uncompressed SEC1 point. Ed25519 uses RFC 8410 nested seed PKCS#8 and raw 32-byte SubjectPublicKeyInfo. RSA uses standard PKCS#8/SubjectPublicKeyInfo with PKCS#1 payloads and `NULL` parameters.
 - ML-DSA PKCS#8 must be the seed-only RFC 9881 form, with no `AlgorithmIdentifier` parameters; SubjectPublicKeyInfo uses the standard RFC 9881 encoding. HAETAE uses the BouncyCastle-compatible nested `OCTET STRING` layout and OIDs described in [HAETAE notes](#haetae-notes).
 - Encrypted PKCS#8 keys are not supported. PEM import requires the `PRIVATE KEY` label for secret keys and the `PUBLIC KEY` label for public keys.
 
 ### Key ID formats
 
-Key IDs are base64-encoded digests of the public key bytes. SHA-256 is the default and preserves the existing behavior. SHA3-256 and BLAKE3 can be selected explicitly:
-
-```rust
-use httpsig::prelude::*;
-
-let key = SecretKey::from_pem(&AlgorithmName::Ed25519, SECRET_KEY_STRING)?;
-let key_id = key.public_key().key_id_with_format(KeyIdFormat::Blake3);
-
-let mut params = HttpSignatureParams::try_new(&covered_components)?;
-params.set_key_info_with_format(&key, KeyIdFormat::Blake3);
-```
+Key IDs are base64-encoded digests of the public key bytes. SHA-256 is the default and preserves the existing behavior. SHA3-256 and BLAKE3 can be selected explicitly.
 
 The format is not encoded in the signature parameters, so the verifier must use the same format when comparing key IDs.
 
@@ -128,7 +110,7 @@ async fn signer<B>(&mut req: Request<B>) -> HttpSigResult<()> {
   let mut signature_params = HttpSignatureParams::try_new(&covered_components).unwrap();
 
   // specify algorithm name since we cannot always infer it from key info
-  let alg = AlgorithmName::Ed25519;
+  let alg = AlgorithmName::MlDsa44;
 
   // set signing/verifying key information, alg and keyid
   let secret_key = SecretKey::from_pem(&alg, SECRET_KEY_STRING).unwrap();
@@ -142,7 +124,7 @@ async fn signer<B>(&mut req: Request<B>) -> HttpSigResult<()> {
 /// Validation function that verifies a request with a signature
 async fn verifier<B>(req: &Request<B>) -> HttpSigResult<SignatureName> {
   // specify algorithm name since we cannot always infer it from key info
-  let alg = AlgorithmName::Ed25519; // directly use Ed25519 algorithm
+  let alg = AlgorithmName::MlDsa44; // directly use MlDsa44 algorithm
   // or else infer it from the request. Find your public key from IndexMap with alg and key_id pairs
   // let alg_key_id_map = req.get_alg_key_ids().unwrap();
   let public_key = PublicKey::from_pem(&alg, PUBLIC_KEY_STRING).unwrap();
@@ -192,7 +174,7 @@ async fn signer<B>(&mut res: Response<B>, corresponding_req: &Request<B>) -> Htt
   let mut signature_params = HttpSignatureParams::try_new(&covered_components).unwrap();
 
   // specify algorithm name since we cannot always infer it from key info
-  let alg = AlgorithmName::Ed25519;
+  let alg = AlgorithmName::MlDsa44;
 
   // set signing/verifying key information, alg and keyid
   let secret_key = SecretKey::from_pem(&alg, SECRET_KEY_STRING).unwrap();
@@ -206,7 +188,7 @@ async fn signer<B>(&mut res: Response<B>, corresponding_req: &Request<B>) -> Htt
 /// Validation function that verifies a response with a signature from response itself and sent request
 async fn verifier<B>(res: &Response<B>, sent_req: &Request<B>) -> HttpSigResult<SignatureName> {
   // specify algorithm name since we cannot always infer it from key info
-  let alg = AlgorithmName::Ed25519; // directly use Ed25519 algorithm
+  let alg = AlgorithmName::MlDsa44; // directly use MlDsa44 algorithm
   // or else infer it from the response. Find your public key from IndexMap with alg and key_id pairs
   // let alg_key_id_map = res.get_alg_key_ids().unwrap();
   let public_key = PublicKey::from_pem(&alg, PUBLIC_KEY_STRING).unwrap();

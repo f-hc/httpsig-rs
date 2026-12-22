@@ -6,7 +6,6 @@ resolver = "3"
 edition = "2024"
 version = "0.0.24"
 authors = ["Jun Kurihara", "f-hc"]
-homepage = "https://github.com/f-hc/httpsig-rs"
 repository = "https://github.com/f-hc/httpsig-rs"
 readme = "README.md"
 license-file = "LICENSE"

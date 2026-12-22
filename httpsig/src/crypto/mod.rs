@@ -38,13 +38,6 @@ pub(crate) fn key_id_from_bytes(bytes: &[u8], format: KeyIdFormat) -> String {
 /// Algorithm names
 pub enum AlgorithmName {
     HmacSha256,
-    EcdsaP256Sha256,
-    EcdsaP384Sha384,
-    Ed25519,
-    #[cfg(feature = "rsa-signature")]
-    RsaV1_5Sha256,
-    #[cfg(feature = "rsa-signature")]
-    RsaPssSha512,
     #[cfg(feature = "mldsa-signature")]
     MlDsa44,
     #[cfg(feature = "mldsa-signature")]
@@ -100,13 +93,6 @@ impl AlgorithmName {
     pub const fn as_str(&self) -> &'static str {
         match self {
             Self::HmacSha256 => "hmac-sha256",
-            Self::EcdsaP256Sha256 => "ecdsa-p256-sha256",
-            Self::EcdsaP384Sha384 => "ecdsa-p384-sha384",
-            Self::Ed25519 => "ed25519",
-            #[cfg(feature = "rsa-signature")]
-            Self::RsaV1_5Sha256 => "rsa-v1_5-sha256",
-            #[cfg(feature = "rsa-signature")]
-            Self::RsaPssSha512 => "rsa-pss-sha512",
             #[cfg(feature = "mldsa-signature")]
             Self::MlDsa44 => "ml-dsa-44",
             #[cfg(feature = "mldsa-signature")]
@@ -135,13 +121,6 @@ impl core::str::FromStr for AlgorithmName {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
             "hmac-sha256" => Ok(Self::HmacSha256),
-            "ecdsa-p256-sha256" => Ok(Self::EcdsaP256Sha256),
-            "ecdsa-p384-sha384" => Ok(Self::EcdsaP384Sha384),
-            "ed25519" => Ok(Self::Ed25519),
-            #[cfg(feature = "rsa-signature")]
-            "rsa-v1_5-sha256" => Ok(Self::RsaV1_5Sha256),
-            #[cfg(feature = "rsa-signature")]
-            "rsa-pss-sha512" => Ok(Self::RsaPssSha512),
             #[cfg(feature = "mldsa-signature")]
             "ml-dsa-44" => Ok(Self::MlDsa44),
             #[cfg(feature = "mldsa-signature")]

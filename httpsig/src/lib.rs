@@ -16,12 +16,11 @@
 //! - PEM output uses LF line endings and the requested [`AlgorithmName`](crate::prelude::AlgorithmName) must match the encoded
 //!   algorithm and curve. Encrypted PKCS#8 keys and non-PKCS#8 PEM labels are not supported.
 //!
-//! ECDSA keys use named-curve parameters and SEC1 encodings (uncompressed public keys), Ed25519
-//! uses RFC 8410 nested seed PKCS#8 and raw public keys, and RSA uses standard PKCS#8/SPKI with
-//! PKCS#1 payloads. ML-DSA uses the seed-only RFC 9881 PKCS#8 form with no `AlgorithmIdentifier`
-//! parameters. HAETAE uses the BouncyCastle-compatible OIDs `1.3.6.1.4.1.22554.2.18.1` (mode 2),
-//! `.2` (mode 3), and `.3` (mode 5) with no parameters and nested DER `OCTET STRING` values: the
-//! PKCS#8 `privateKey` wraps the raw secret key and the SPKI `BIT STRING` wraps the raw public key.
+//! Ed25519 uses RFC 8410 nested seed PKCS#8 and raw public keys. ML-DSA uses the seed-only
+//! RFC 9881 PKCS#8 form with no `AlgorithmIdentifier` parameters. HAETAE uses the
+//! BouncyCastle-compatible OIDs `1.3.6.1.4.1.22554.2.18.1` (mode 2), `.2` (mode 3), and `.3`
+//! (mode 5) with no parameters and nested DER `OCTET STRING` values: the PKCS#8 `privateKey`
+//! wraps the raw secret key and the SPKI `BIT STRING` wraps the raw public key.
 //!
 //! The upstream `ml-dsa` and `kpqc-haetae` implementations have not been independently audited;
 //! review their security status before using them in production.
@@ -86,27 +85,6 @@ MCowBQYDK2VwAyEAJrQLj5P/89iXES9+vFgrIy29clF9CC/oPPsw3c5D0bs=
     const _EDDSA_SIGNATURE_RESULT: &str = r#"Signature-Input: sig-b26=("date" "@method" "@path" "@authority" "content-type" "content-length");created=1618884473;keyid="test-key-ed25519"
 Signature: sig-b26=:wqcAqbmYJ2ji2glfAMaRy4gruYYnx2nEFN2HN6jrnDnQCK1u02Gb04v9EDgwUPiu4A0w6vuQv5lIp5WPpBKRCw==:"#;
 
-    #[test]
-    fn test_using_test_vector_ed25519() {
-        let sk = SecretKey::from_pem(&AlgorithmName::Ed25519, EDDSA_SECRET_KEY).unwrap();
-        let pk = PublicKey::from_pem(&AlgorithmName::Ed25519, EDDSA_PUBLIC_KEY).unwrap();
-        assert_eq!(pk.key_id(), sk.public_key().key_id());
-
-        let data = EDDSA_SIGNATURE_BASE.as_bytes();
-        let binary_signature = general_purpose::STANDARD
-            .decode(EDDSA_SIGNATURE_VALUE)
-            .unwrap();
-        let verification_result = pk.verify(data, &binary_signature);
-        assert!(verification_result.is_ok());
-
-        let signature = sk.sign(EDDSA_SIGNATURE_BASE.as_bytes()).unwrap();
-        let signature_value = general_purpose::STANDARD.encode(signature);
-        // println!("{}", signature_value);
-        let signature_bytes = general_purpose::STANDARD.decode(signature_value).unwrap();
-        let verification_result = pk.verify(EDDSA_SIGNATURE_BASE.as_bytes(), &signature_bytes);
-        assert!(verification_result.is_ok());
-    }
-
     /* ----------------------------------------------------------------- */
     // params from https://datatracker.ietf.org/doc/html/rfc9421#name-signing-a-request-using-hma
     const HMACSHA256_SECRET_KEY: &str =
@@ -147,67 +125,4 @@ Signature: sig-b26=:wqcAqbmYJ2ji2glfAMaRy4gruYYnx2nEFN2HN6jrnDnQCK1u02Gb04v9EDgw
         r#""content-length": 18"#,
     ];
     const SIGNATURE_PARAMS: &str = r#"("date" "@method" "@path" "@authority" "content-type" "content-length");created=1618884473;keyid="test-key-ed25519""#;
-
-    #[test]
-    fn test_with_directly_using_crypto_api() {
-        let signature_params = HttpSignatureParams::try_from(SIGNATURE_PARAMS).unwrap();
-        let component_lines = COMPONENT_LINES
-            .iter()
-            .map(|&line| message_component::HttpMessageComponent::try_from(line).unwrap())
-            .collect::<Vec<_>>();
-
-        let signature_base =
-            HttpSignatureBase::try_new(&component_lines, &signature_params).unwrap();
-        let sk = SecretKey::from_pem(&AlgorithmName::Ed25519, EDDSA_SECRET_KEY).unwrap();
-        let pk = PublicKey::from_pem(&AlgorithmName::Ed25519, EDDSA_PUBLIC_KEY).unwrap();
-
-        let signature_bytes = sk.sign(&signature_base.as_bytes()).unwrap();
-        let verification_result = pk.verify(&signature_base.as_bytes(), &signature_bytes);
-        assert!(verification_result.is_ok());
-    }
-
-    #[test]
-    fn test_with_build_signature_api() {
-        let component_lines = COMPONENT_LINES
-            .iter()
-            .map(|&line| message_component::HttpMessageComponent::try_from(line).unwrap())
-            .collect::<Vec<_>>();
-
-        // sender
-        let signature_params = HttpSignatureParams::try_from(SIGNATURE_PARAMS).unwrap();
-        let signature_base =
-            HttpSignatureBase::try_new(&component_lines, &signature_params).unwrap();
-        let sk = SecretKey::from_pem(&AlgorithmName::Ed25519, EDDSA_SECRET_KEY).unwrap();
-        let signature_headers = signature_base
-            .build_signature_headers(&sk, Some("sig-b26"))
-            .unwrap();
-        let signature_params_header_string = signature_headers.signature_input_header_value();
-        let signature_header_string = signature_headers.signature_header_value();
-
-        assert_eq!(
-            signature_params_header_string,
-            format!("sig-b26={SIGNATURE_PARAMS}")
-        );
-        assert!(
-            signature_header_string.starts_with("sig-b26=:")
-                && signature_header_string.ends_with(':')
-        );
-
-        // receiver
-        let header_map = HttpSignatureHeaders::try_parse(
-            &signature_header_string,
-            &signature_params_header_string,
-        )
-        .unwrap();
-        let received_signature_headers = header_map.get("sig-b26").unwrap();
-        let received_signature_base = HttpSignatureBase::try_new(
-            &component_lines,
-            received_signature_headers.signature_params(),
-        )
-        .unwrap();
-        let pk = PublicKey::from_pem(&AlgorithmName::Ed25519, EDDSA_PUBLIC_KEY).unwrap();
-        let verification_result =
-            received_signature_base.verify_signature_headers(&pk, received_signature_headers);
-        assert!(verification_result.is_ok());
-    }
 }

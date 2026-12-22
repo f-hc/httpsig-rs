@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 description = "Hyper extension for http message signatures (RFC9421)"
 authors.workspace = true
-homepage.workspace = true
 repository.workspace = true
 license-file.workspace = true
 readme.workspace = true
@@ -15,7 +14,6 @@ rust-version.workspace = true
 [features]
 default = ["blocking"]
 blocking = ["futures/executor"]
-rsa-signature = ["httpsig/rsa-signature"]
 mldsa-signature = ["httpsig/mldsa-signature"]
 haetae-signature = ["httpsig/haetae-signature"]
 

@@ -7,22 +7,10 @@ use crate::{
     error::{HttpSigError, HttpSigResult},
     trace::debug,
 };
-use ecdsa::{
-    elliptic_curve::{PublicKey as EcPublicKey, SecretKey as EcSecretKey, sec1::ToEncodedPoint},
-    signature::{DigestSigner, DigestVerifier},
-};
-use ed25519_compact::{PublicKey as Ed25519PublicKey, SecretKey as Ed25519SecretKey};
-use p256::NistP256;
-use p384::NistP384;
 use pkcs8::{
-    AlgorithmIdentifierRef, Document, LineEnding, ObjectIdentifier, PrivateKeyInfo,
-    SubjectPublicKeyInfoRef,
-    der::{
-        Decode, Encode,
-        asn1::{AnyRef, BitStringRef, OctetStringRef},
-    },
+    AlgorithmIdentifierRef, Document, LineEnding, PrivateKeyInfo, SubjectPublicKeyInfoRef,
+    der::{Decode, Encode, asn1::BitStringRef},
 };
-use sha2::{Digest, Sha256, Sha384};
 
 #[cfg(feature = "mldsa-signature")]
 use ml_dsa::{
@@ -35,24 +23,11 @@ use ml_dsa::{
     },
 };
 
-#[cfg(feature = "rsa-signature")]
-use rsa::{
-    PrivateKey as RsaPrivateKey, PublicKey as RsaPublicKey,
-    pkcs1::{DecodeRsaPrivateKey, DecodeRsaPublicKey, EncodeRsaPrivateKey, EncodeRsaPublicKey},
-    pkcs1v15, pss,
-    signature::{RandomizedSigner, SignatureEncoding},
-};
-
 #[allow(non_upper_case_globals, dead_code)]
 /// Algorithm OIDs
 mod algorithm_oids {
-    /// OID for `id-ecPublicKey`, if you're curious
-    pub const EC: &str = "1.2.840.10045.2.1";
     /// OID for `id-Ed25519`, if you're curious
     pub const Ed25519: &str = "1.3.101.112";
-    #[cfg(feature = "rsa-signature")]
-    /// OID for `id-rsaEncryption`, if you're curious
-    pub const rsaEncryption: &str = "1.2.840.113549.1.1.1";
     #[cfg(feature = "mldsa-signature")]
     /// OID for `id-ml-dsa-44`
     pub const MlDsa44: &str = "2.16.840.1.101.3.4.3.17";
@@ -102,78 +77,6 @@ fn encode_spki_der(
     }
     .to_der()
     .map_err(|e| HttpSigError::EncodePublicKeyError(e.to_string()))
-}
-
-fn encode_ec_pkcs8_der(
-    curve_oid: ObjectIdentifier,
-    private_key: &[u8],
-    public_key: &[u8],
-) -> HttpSigResult<Vec<u8>> {
-    let ec_private_key = sec1::EcPrivateKey {
-        private_key,
-        parameters: Some(sec1::EcParameters::NamedCurve(curve_oid)),
-        public_key: Some(public_key),
-    };
-    let sec1_der = ec_private_key
-        .to_der()
-        .map_err(|e| HttpSigError::EncodePrivateKeyError(e.to_string()))?;
-    let algorithm = AlgorithmIdentifierRef {
-        oid: ObjectIdentifier::new_unwrap(algorithm_oids::EC),
-        parameters: Some(AnyRef::from(&curve_oid)),
-    };
-    encode_pkcs8_der(algorithm, &sec1_der)
-}
-
-fn encode_ec_spki_der(curve_oid: ObjectIdentifier, public_key: &[u8]) -> HttpSigResult<Vec<u8>> {
-    let algorithm = AlgorithmIdentifierRef {
-        oid: ObjectIdentifier::new_unwrap(algorithm_oids::EC),
-        parameters: Some(AnyRef::from(&curve_oid)),
-    };
-    encode_spki_der(algorithm, public_key)
-}
-
-fn encode_ed25519_pkcs8_der(seed: &[u8]) -> HttpSigResult<Vec<u8>> {
-    let inner = OctetStringRef::new(seed)
-        .map_err(|e| HttpSigError::EncodePrivateKeyError(e.to_string()))?
-        .to_der()
-        .map_err(|e| HttpSigError::EncodePrivateKeyError(e.to_string()))?;
-    let algorithm = AlgorithmIdentifierRef {
-        oid: ObjectIdentifier::new_unwrap(algorithm_oids::Ed25519),
-        parameters: None,
-    };
-    encode_pkcs8_der(algorithm, &inner)
-}
-
-fn encode_ed25519_spki_der(public_key: &[u8]) -> HttpSigResult<Vec<u8>> {
-    let algorithm = AlgorithmIdentifierRef {
-        oid: ObjectIdentifier::new_unwrap(algorithm_oids::Ed25519),
-        parameters: None,
-    };
-    encode_spki_der(algorithm, public_key)
-}
-
-#[cfg(feature = "rsa-signature")]
-fn encode_rsa_pkcs8_der(key: &RsaPrivateKey) -> HttpSigResult<Vec<u8>> {
-    let pkcs1_der = key
-        .to_pkcs1_der()
-        .map_err(|e| HttpSigError::EncodePrivateKeyError(e.to_string()))?;
-    let algorithm = AlgorithmIdentifierRef {
-        oid: ObjectIdentifier::new_unwrap(algorithm_oids::rsaEncryption),
-        parameters: Some(AnyRef::NULL),
-    };
-    encode_pkcs8_der(algorithm, pkcs1_der.as_bytes())
-}
-
-#[cfg(feature = "rsa-signature")]
-fn encode_rsa_spki_der(key: &RsaPublicKey) -> HttpSigResult<Vec<u8>> {
-    let pkcs1_der = key
-        .to_pkcs1_der()
-        .map_err(|e| HttpSigError::EncodePublicKeyError(e.to_string()))?;
-    let algorithm = AlgorithmIdentifierRef {
-        oid: ObjectIdentifier::new_unwrap(algorithm_oids::rsaEncryption),
-        parameters: Some(AnyRef::NULL),
-    };
-    encode_spki_der(algorithm, pkcs1_der.as_bytes())
 }
 
 #[cfg(feature = "haetae-signature")]
@@ -362,17 +265,6 @@ define_haetae_mode!(haetae5, mode5, "HAETAE-5");
 /// Secret key for http signature
 /// Name conventions follow [Section-6.2.2, RFC9421](https://datatracker.ietf.org/doc/html/rfc9421#section-6.2.2)
 pub enum SecretKey {
-    /// ecdsa-p384-sha384
-    EcdsaP384Sha384(EcSecretKey<NistP384>),
-    /// ecdsa-p256-sha256
-    EcdsaP256Sha256(EcSecretKey<NistP256>),
-    /// ed25519
-    Ed25519(Ed25519SecretKey),
-    #[cfg(feature = "rsa-signature")]
-    /// rsa-v1_5-sha256
-    RsaV1_5Sha256(pkcs1v15::SigningKey<rsa::sha2::Sha256>),
-    #[cfg(feature = "rsa-signature")]
-    RsaPssSha512(pss::SigningKey<rsa::sha2::Sha512>),
     #[cfg(feature = "mldsa-signature")]
     /// ml-dsa-44
     MlDsa44 {
@@ -414,13 +306,6 @@ pub enum SecretKey {
 impl Clone for SecretKey {
     fn clone(&self) -> Self {
         match self {
-            Self::EcdsaP384Sha384(k) => Self::EcdsaP384Sha384(k.clone()),
-            Self::EcdsaP256Sha256(k) => Self::EcdsaP256Sha256(k.clone()),
-            Self::Ed25519(k) => Self::Ed25519(k.clone()),
-            #[cfg(feature = "rsa-signature")]
-            Self::RsaV1_5Sha256(k) => Self::RsaV1_5Sha256(k.clone()),
-            #[cfg(feature = "rsa-signature")]
-            Self::RsaPssSha512(k) => Self::RsaPssSha512(k.clone()),
             #[cfg(feature = "mldsa-signature")]
             Self::MlDsa44 { key, mode } => Self::MlDsa44 {
                 key: key.clone(),
@@ -459,65 +344,6 @@ impl SecretKey {
     /// from plain bytes
     pub fn from_bytes(alg: &AlgorithmName, bytes: &[u8]) -> HttpSigResult<Self> {
         match alg {
-            AlgorithmName::EcdsaP256Sha256 => {
-                debug!("Read P256 private key");
-                if bytes.len() != 32 {
-                    return Err(HttpSigError::ParsePrivateKeyError(format!(
-                        "ECDSA P-256 private key must be 32 bytes, got {} bytes",
-                        bytes.len()
-                    )));
-                }
-                let sk = EcSecretKey::from_slice(bytes)
-                    .map_err(|e| HttpSigError::ParsePrivateKeyError(e.to_string()))?;
-                Ok(Self::EcdsaP256Sha256(sk))
-            }
-            AlgorithmName::EcdsaP384Sha384 => {
-                debug!("Read P384 private key");
-                if bytes.len() != 48 {
-                    return Err(HttpSigError::ParsePrivateKeyError(format!(
-                        "ECDSA P-384 private key must be 48 bytes, got {} bytes",
-                        bytes.len()
-                    )));
-                }
-                let sk = EcSecretKey::from_slice(bytes)
-                    .map_err(|e| HttpSigError::ParsePrivateKeyError(e.to_string()))?;
-                Ok(Self::EcdsaP384Sha384(sk))
-            }
-            AlgorithmName::Ed25519 => {
-                debug!("Read Ed25519 private key");
-                if bytes.len() != 32 {
-                    return Err(HttpSigError::ParsePrivateKeyError(format!(
-                        "Ed25519 private key must be a 32-byte seed, got {} bytes",
-                        bytes.len()
-                    )));
-                }
-                let mut seed = [0u8; 32];
-                seed.copy_from_slice(bytes);
-                let key_pair =
-                    ed25519_compact::KeyPair::try_from_seed(ed25519_compact::Seed::new(seed))
-                        .map_err(|e| HttpSigError::ParsePrivateKeyError(e.to_string()))?;
-                Ok(Self::Ed25519(key_pair.sk))
-            }
-            #[cfg(feature = "rsa-signature")]
-            AlgorithmName::RsaV1_5Sha256 => {
-                debug!("Read RSA private key");
-                // read PrivateKeyInfo.private_key as RsaPrivateKey (RFC 3447), which is DER encoded RSAPrivateKey in PKCS#1
-                let sk = RsaPrivateKey::from_pkcs1_der(bytes)
-                    .map_err(|e| HttpSigError::ParsePrivateKeyError(e.to_string()))?;
-                Ok(Self::RsaV1_5Sha256(
-                    pkcs1v15::SigningKey::<rsa::sha2::Sha256>::new(sk),
-                ))
-            }
-            #[cfg(feature = "rsa-signature")]
-            AlgorithmName::RsaPssSha512 => {
-                debug!("Read RSA-PSS private key");
-                // read PrivateKeyInfo.private_key as RsaPrivateKey (RFC 3447), which is DER encoded RSAPrivateKey in PKCS#1
-                let sk = RsaPrivateKey::from_pkcs1_der(bytes)
-                    .map_err(|e| HttpSigError::ParsePrivateKeyError(e.to_string()))?;
-                Ok(Self::RsaPssSha512(
-                    pss::SigningKey::<rsa::sha2::Sha512>::new(sk),
-                ))
-            }
             #[cfg(feature = "mldsa-signature")]
             AlgorithmName::MlDsa44 => {
                 debug!("Read ML-DSA-44 private key");
@@ -588,129 +414,6 @@ impl SecretKey {
             .map_err(|e| HttpSigError::ParsePrivateKeyError(e.to_string()))?;
 
         let sk_bytes = match pki.algorithm.oid.to_string().as_ref() {
-            // ec
-            algorithm_oids::EC => {
-                let curve_oid = pki
-                    .algorithm
-                    .parameters_oid()
-                    .map_err(|e| HttpSigError::ParsePrivateKeyError(e.to_string()))?;
-                let algorithm_name = match curve_oid.to_string().as_ref() {
-                    params_oids::Secp256r1 => AlgorithmName::EcdsaP256Sha256,
-                    params_oids::Secp384r1 => AlgorithmName::EcdsaP384Sha384,
-                    _ => {
-                        return Err(HttpSigError::ParsePrivateKeyError(
-                            "Unsupported curve".to_string(),
-                        ));
-                    }
-                };
-                if algorithm_name != *alg {
-                    return Err(HttpSigError::ParsePrivateKeyError(
-                        "Algorithm mismatch".to_string(),
-                    ));
-                }
-                let ec_private = sec1::EcPrivateKey::try_from(pki.private_key).map_err(|e| {
-                    HttpSigError::ParsePrivateKeyError(format!("Error decoding EcPrivateKey: {e}"))
-                })?;
-                if let Some(params) = ec_private.parameters
-                    && params.named_curve() != Some(curve_oid)
-                {
-                    return Err(HttpSigError::ParsePrivateKeyError(
-                        "EC private key parameters do not match the PKCS#8 curve".to_string(),
-                    ));
-                }
-                match algorithm_name {
-                    AlgorithmName::EcdsaP256Sha256 => {
-                        if ec_private.private_key.len() != 32 {
-                            return Err(HttpSigError::ParsePrivateKeyError(format!(
-                                "ECDSA P-256 private key must be 32 bytes, got {} bytes",
-                                ec_private.private_key.len()
-                            )));
-                        }
-                        let key = EcSecretKey::<NistP256>::from_slice(ec_private.private_key)
-                            .map_err(|e| HttpSigError::ParsePrivateKeyError(e.to_string()))?;
-                        if let Some(pub_bytes) = ec_private.public_key {
-                            let supplied = EcPublicKey::<NistP256>::from_sec1_bytes(pub_bytes)
-                                .map_err(|e| {
-                                    HttpSigError::ParsePrivateKeyError(format!(
-                                        "Invalid EC public key in ECPrivateKey: {e}"
-                                    ))
-                                })?;
-                            if supplied != key.public_key() {
-                                return Err(HttpSigError::ParsePrivateKeyError(
-                                    "EC public key in ECPrivateKey does not match its private key"
-                                        .to_string(),
-                                ));
-                            }
-                        }
-                        return Ok(Self::EcdsaP256Sha256(key));
-                    }
-                    AlgorithmName::EcdsaP384Sha384 => {
-                        if ec_private.private_key.len() != 48 {
-                            return Err(HttpSigError::ParsePrivateKeyError(format!(
-                                "ECDSA P-384 private key must be 48 bytes, got {} bytes",
-                                ec_private.private_key.len()
-                            )));
-                        }
-                        let key = EcSecretKey::<NistP384>::from_slice(ec_private.private_key)
-                            .map_err(|e| HttpSigError::ParsePrivateKeyError(e.to_string()))?;
-                        if let Some(pub_bytes) = ec_private.public_key {
-                            let supplied = EcPublicKey::<NistP384>::from_sec1_bytes(pub_bytes)
-                                .map_err(|e| {
-                                    HttpSigError::ParsePrivateKeyError(format!(
-                                        "Invalid EC public key in ECPrivateKey: {e}"
-                                    ))
-                                })?;
-                            if supplied != key.public_key() {
-                                return Err(HttpSigError::ParsePrivateKeyError(
-                                    "EC public key in ECPrivateKey does not match its private key"
-                                        .to_string(),
-                                ));
-                            }
-                        }
-                        return Ok(Self::EcdsaP384Sha384(key));
-                    }
-                    _ => unreachable!(),
-                }
-            }
-            // ed25519
-            algorithm_oids::Ed25519 => {
-                // assert algorithm
-                if AlgorithmName::Ed25519 != *alg {
-                    return Err(HttpSigError::ParsePrivateKeyError(
-                        "Algorithm mismatch".to_string(),
-                    ));
-                }
-                if pki.algorithm.parameters.is_some() {
-                    return Err(HttpSigError::ParsePrivateKeyError(
-                        "Ed25519 AlgorithmIdentifier must not contain parameters".to_string(),
-                    ));
-                }
-                let inner = OctetStringRef::from_der(pki.private_key).map_err(|e| {
-                    HttpSigError::ParsePrivateKeyError(format!(
-                        "Error decoding Ed25519 private key: {e}"
-                    ))
-                })?;
-                inner.as_bytes()
-            }
-            // rsa
-            #[cfg(feature = "rsa-signature")]
-            algorithm_oids::rsaEncryption => {
-                // assert algorithm
-                match alg {
-                    AlgorithmName::RsaV1_5Sha256 | AlgorithmName::RsaPssSha512 => {}
-                    _ => {
-                        return Err(HttpSigError::ParsePrivateKeyError(
-                            "Algorithm mismatch".to_string(),
-                        ));
-                    }
-                }
-                if pki.algorithm.parameters != Some(AnyRef::NULL) {
-                    return Err(HttpSigError::ParsePrivateKeyError(
-                        "RSA AlgorithmIdentifier parameters must be NULL".to_string(),
-                    ));
-                }
-                pki.private_key
-            }
             // ml-dsa
             #[cfg(feature = "mldsa-signature")]
             algorithm_oids::MlDsa44 => {
@@ -864,10 +567,7 @@ impl SecretKey {
 
     /// Encode the private key as an unencrypted PKCS#8 DER document.
     ///
-    /// - ECDSA keys use the EC OID with named-curve parameters and a SEC1
-    ///   `ECPrivateKey` payload containing the uncompressed public key.
     /// - Ed25519 keys use the RFC 8410 nested `OCTET STRING` seed encoding.
-    /// - RSA keys use standard PKCS#8 with a PKCS#1 `RSAPrivateKey` payload.
     /// - ML-DSA keys use the RFC 9881 seed-only PKCS#8 encoding.
     /// - HAETAE keys use the BouncyCastle-compatible OIDs
     ///   `1.3.6.1.4.1.22554.2.18.1` (mode 2), `.2` (mode 3), and `.3` (mode 5)
@@ -875,28 +575,6 @@ impl SecretKey {
     ///   `SigningKey::as_bytes()` value.
     pub fn to_der(&self) -> HttpSigResult<Vec<u8>> {
         match self {
-            Self::EcdsaP256Sha256(key) => {
-                let curve_oid = ObjectIdentifier::new_unwrap(params_oids::Secp256r1);
-                let private_key = key.to_bytes();
-                let public_key = key.public_key();
-                let public_key = public_key.to_encoded_point(false);
-                encode_ec_pkcs8_der(curve_oid, &private_key, public_key.as_bytes())
-            }
-            Self::EcdsaP384Sha384(key) => {
-                let curve_oid = ObjectIdentifier::new_unwrap(params_oids::Secp384r1);
-                let private_key = key.to_bytes();
-                let public_key = key.public_key();
-                let public_key = public_key.to_encoded_point(false);
-                encode_ec_pkcs8_der(curve_oid, &private_key, public_key.as_bytes())
-            }
-            Self::Ed25519(key) => {
-                let seed = key.seed();
-                encode_ed25519_pkcs8_der(&seed[..])
-            }
-            #[cfg(feature = "rsa-signature")]
-            Self::RsaV1_5Sha256(key) => encode_rsa_pkcs8_der(key.as_ref()),
-            #[cfg(feature = "rsa-signature")]
-            Self::RsaPssSha512(key) => encode_rsa_pkcs8_der(key.as_ref()),
             #[cfg(feature = "mldsa-signature")]
             Self::MlDsa44 { key, .. } => MlDsaEncodePrivateKey::to_pkcs8_der(key)
                 .map(|doc| doc.as_bytes().to_vec())
@@ -940,13 +618,6 @@ impl SecretKey {
     #[must_use]
     pub fn public_key(&self) -> PublicKey {
         match &self {
-            Self::EcdsaP256Sha256(key) => PublicKey::EcdsaP256Sha256(key.public_key()),
-            Self::EcdsaP384Sha384(key) => PublicKey::EcdsaP384Sha384(key.public_key()),
-            Self::Ed25519(key) => PublicKey::Ed25519(key.public_key()),
-            #[cfg(feature = "rsa-signature")]
-            Self::RsaV1_5Sha256(key) => PublicKey::RsaV1_5Sha256(key.verifying_key()),
-            #[cfg(feature = "rsa-signature")]
-            Self::RsaPssSha512(key) => PublicKey::RsaPssSha512(key.verifying_key()),
             #[cfg(feature = "mldsa-signature")]
             Self::MlDsa44 { key, .. } => PublicKey::MlDsa44(key.verifying_key()),
             #[cfg(feature = "mldsa-signature")]
@@ -1025,39 +696,6 @@ impl super::SigningKey for SecretKey {
     /// Sign data
     fn sign(&self, data: &[u8]) -> HttpSigResult<Vec<u8>> {
         match &self {
-            Self::EcdsaP256Sha256(sk) => {
-                debug!("Sign EcdsaP256Sha256");
-                let sk = ecdsa::SigningKey::from(sk);
-                let mut digest = <Sha256 as Digest>::new();
-                digest.update(data);
-                let sig: ecdsa::Signature<NistP256> = sk.sign_digest(digest);
-                Ok(sig.to_bytes().to_vec())
-            }
-            Self::EcdsaP384Sha384(sk) => {
-                debug!("Sign EcdsaP384Sha384");
-                let sk = ecdsa::SigningKey::from(sk);
-                let mut digest = <Sha384 as Digest>::new();
-                digest.update(data);
-                let sig: ecdsa::Signature<NistP384> = sk.sign_digest(digest);
-                Ok(sig.to_bytes().to_vec())
-            }
-            Self::Ed25519(sk) => {
-                debug!("Sign Ed25519");
-                let sig = sk.sign(data, Some(ed25519_compact::Noise::default()));
-                Ok(sig.as_ref().to_vec())
-            }
-            #[cfg(feature = "rsa-signature")]
-            Self::RsaV1_5Sha256(sk) => {
-                debug!("Sign RsaV1_5Sha256");
-                let sig = sk.sign_with_rng(&mut rand::rng(), data);
-                Ok(sig.to_vec())
-            }
-            #[cfg(feature = "rsa-signature")]
-            Self::RsaPssSha512(sk) => {
-                debug!("Sign RsaPssSha512");
-                let sig = sk.sign_with_rng(&mut rand::rng(), data);
-                Ok(sig.to_vec())
-            }
             #[cfg(feature = "mldsa-signature")]
             Self::MlDsa44 { key, mode } => {
                 debug!("Sign MlDsa44 ({mode:?})");
@@ -1121,18 +759,6 @@ impl super::VerifyingKey for SecretKey {
 /// Public key for http signature, only for asymmetric algorithm
 /// Name conventions follow [Section 6.2.2, RFC9421](https://datatracker.ietf.org/doc/html/rfc9421#section-6.2.2)
 pub enum PublicKey {
-    /// ecdsa-p256-sha256
-    EcdsaP256Sha256(EcPublicKey<NistP256>),
-    /// ecdsa-p384-sha384
-    EcdsaP384Sha384(EcPublicKey<NistP384>),
-    /// ed25519
-    Ed25519(Ed25519PublicKey),
-    #[cfg(feature = "rsa-signature")]
-    /// rsa-v1_5-sha256
-    RsaV1_5Sha256(pkcs1v15::VerifyingKey<rsa::sha2::Sha256>),
-    #[cfg(feature = "rsa-signature")]
-    /// rsa-pss-sha512
-    RsaPssSha512(pss::VerifyingKey<rsa::sha2::Sha512>),
     #[cfg(feature = "mldsa-signature")]
     /// ml-dsa-44
     MlDsa44(MlDsaVerifyingKey<MlDsa44>),
@@ -1157,40 +783,6 @@ impl PublicKey {
     /// from plain bytes
     pub fn from_bytes(alg: &AlgorithmName, bytes: &[u8]) -> HttpSigResult<Self> {
         match alg {
-            AlgorithmName::EcdsaP256Sha256 => {
-                debug!("Read P256 public key");
-                let pk = EcPublicKey::from_sec1_bytes(bytes)
-                    .map_err(|e| HttpSigError::ParsePublicKeyError(e.to_string()))?;
-                Ok(Self::EcdsaP256Sha256(pk))
-            }
-            AlgorithmName::EcdsaP384Sha384 => {
-                debug!("Read P384 public key");
-                let pk = EcPublicKey::from_sec1_bytes(bytes)
-                    .map_err(|e| HttpSigError::ParsePublicKeyError(e.to_string()))?;
-                Ok(Self::EcdsaP384Sha384(pk))
-            }
-            AlgorithmName::Ed25519 => {
-                debug!("Read Ed25519 public key");
-                let pk = ed25519_compact::PublicKey::from_slice(bytes)
-                    .map_err(|e| HttpSigError::ParsePublicKeyError(e.to_string()))?;
-                Ok(Self::Ed25519(pk))
-            }
-            #[cfg(feature = "rsa-signature")]
-            AlgorithmName::RsaV1_5Sha256 => {
-                debug!("Read RSA public key");
-                // read RsaPublicKey in PKCS#1 DER format
-                let pk = RsaPublicKey::from_pkcs1_der(bytes)
-                    .map_err(|e| HttpSigError::ParsePublicKeyError(e.to_string()))?;
-                Ok(Self::RsaV1_5Sha256(pkcs1v15::VerifyingKey::new(pk)))
-            }
-            #[cfg(feature = "rsa-signature")]
-            AlgorithmName::RsaPssSha512 => {
-                debug!("Read RSA-PSS public key");
-                // read RsaPublicKey in PKCS#1 DER format
-                let pk = RsaPublicKey::from_pkcs1_der(bytes)
-                    .map_err(|e| HttpSigError::ParsePublicKeyError(e.to_string()))?;
-                Ok(Self::RsaPssSha512(pss::VerifyingKey::new(pk)))
-            }
             #[cfg(feature = "mldsa-signature")]
             AlgorithmName::MlDsa44 => {
                 debug!("Read ML-DSA-44 public key");
@@ -1252,68 +844,6 @@ impl PublicKey {
         })?;
 
         let pk_bytes = match spki_ref.algorithm.oid.to_string().as_ref() {
-            // ec
-            algorithm_oids::EC => {
-                let param = spki_ref
-                    .algorithm
-                    .parameters_oid()
-                    .map_err(|e| HttpSigError::ParsePublicKeyError(e.to_string()))?;
-                let algorithm_name = match param.to_string().as_ref() {
-                    params_oids::Secp256r1 => AlgorithmName::EcdsaP256Sha256,
-                    params_oids::Secp384r1 => AlgorithmName::EcdsaP384Sha384,
-                    _ => {
-                        return Err(HttpSigError::ParsePublicKeyError(
-                            "Unsupported curve".to_string(),
-                        ));
-                    }
-                };
-                // assert algorithm
-                if algorithm_name != *alg {
-                    return Err(HttpSigError::ParsePublicKeyError(
-                        "Algorithm mismatch".to_string(),
-                    ));
-                }
-                spki_ref.subject_public_key.as_bytes().ok_or_else(|| {
-                    HttpSigError::ParsePublicKeyError("Invalid public key".to_string())
-                })?
-            }
-            // ed25519
-            algorithm_oids::Ed25519 => {
-                // assert algorithm
-                if AlgorithmName::Ed25519 != *alg {
-                    return Err(HttpSigError::ParsePublicKeyError(
-                        "Algorithm mismatch".to_string(),
-                    ));
-                }
-                if spki_ref.algorithm.parameters.is_some() {
-                    return Err(HttpSigError::ParsePublicKeyError(
-                        "Ed25519 AlgorithmIdentifier must not contain parameters".to_string(),
-                    ));
-                }
-                spki_ref.subject_public_key.as_bytes().ok_or_else(|| {
-                    HttpSigError::ParsePublicKeyError("Invalid public key".to_string())
-                })?
-            }
-            // rsa
-            #[cfg(feature = "rsa-signature")]
-            algorithm_oids::rsaEncryption => {
-                match alg {
-                    AlgorithmName::RsaV1_5Sha256 | AlgorithmName::RsaPssSha512 => {}
-                    _ => {
-                        return Err(HttpSigError::ParsePublicKeyError(
-                            "Algorithm mismatch".to_string(),
-                        ));
-                    }
-                }
-                if spki_ref.algorithm.parameters != Some(AnyRef::NULL) {
-                    return Err(HttpSigError::ParsePublicKeyError(
-                        "RSA AlgorithmIdentifier parameters must be NULL".to_string(),
-                    ));
-                }
-                spki_ref.subject_public_key.as_bytes().ok_or_else(|| {
-                    HttpSigError::ParsePublicKeyError("Invalid public key".to_string())
-                })?
-            }
             // ml-dsa
             #[cfg(feature = "mldsa-signature")]
             algorithm_oids::MlDsa44 => {
@@ -1454,10 +984,7 @@ impl PublicKey {
 
     /// Encode the public key as an X.509 `SubjectPublicKeyInfo` DER document.
     ///
-    /// - ECDSA keys use the EC OID with named-curve parameters and the
-    ///   uncompressed SEC1 point in the `BIT STRING`.
     /// - Ed25519 keys use the RFC 8410 raw 32-byte key.
-    /// - RSA keys use standard SPKI with a PKCS#1 `RSAPublicKey` payload.
     /// - ML-DSA keys use RFC 9881 `SubjectPublicKeyInfo`.
     /// - HAETAE keys use the BouncyCastle-compatible OIDs
     ///   `1.3.6.1.4.1.22554.2.18.1` (mode 2), `.2` (mode 3), and `.3` (mode 5)
@@ -1465,21 +992,6 @@ impl PublicKey {
     ///   `VerifyingKey::as_bytes()` public key inside the `BIT STRING`.
     pub fn to_der(&self) -> HttpSigResult<Vec<u8>> {
         match self {
-            Self::EcdsaP256Sha256(key) => {
-                let curve_oid = ObjectIdentifier::new_unwrap(params_oids::Secp256r1);
-                let point = key.to_encoded_point(false);
-                encode_ec_spki_der(curve_oid, point.as_bytes())
-            }
-            Self::EcdsaP384Sha384(key) => {
-                let curve_oid = ObjectIdentifier::new_unwrap(params_oids::Secp384r1);
-                let point = key.to_encoded_point(false);
-                encode_ec_spki_der(curve_oid, point.as_bytes())
-            }
-            Self::Ed25519(key) => encode_ed25519_spki_der(key.as_ref()),
-            #[cfg(feature = "rsa-signature")]
-            Self::RsaV1_5Sha256(key) => encode_rsa_spki_der(key.as_ref()),
-            #[cfg(feature = "rsa-signature")]
-            Self::RsaPssSha512(key) => encode_rsa_spki_der(key.as_ref()),
             #[cfg(feature = "mldsa-signature")]
             Self::MlDsa44(key) => MlDsaEncodePublicKey::to_public_key_der(key)
                 .map(|doc| doc.as_bytes().to_vec())
@@ -1517,49 +1029,6 @@ impl super::VerifyingKey for PublicKey {
     /// Verify signature
     fn verify(&self, data: &[u8], signature: &[u8]) -> HttpSigResult<()> {
         match self {
-            Self::EcdsaP256Sha256(pk) => {
-                debug!("Verify EcdsaP256Sha256");
-                let signature = ecdsa::Signature::<NistP256>::from_slice(signature)
-                    .map_err(|e| HttpSigError::ParseSignatureError(e.to_string()))?;
-                let vk = ecdsa::VerifyingKey::from(pk);
-                let mut digest = <Sha256 as Digest>::new();
-                digest.update(data);
-                vk.verify_digest(digest, &signature)
-                    .map_err(|e| HttpSigError::InvalidSignature(e.to_string()))
-            }
-            Self::EcdsaP384Sha384(pk) => {
-                debug!("Verify EcdsaP384Sha384");
-                let signature = ecdsa::Signature::<NistP384>::from_slice(signature)
-                    .map_err(|e| HttpSigError::ParseSignatureError(e.to_string()))?;
-                let vk = ecdsa::VerifyingKey::from(pk);
-                let mut digest = <Sha384 as Digest>::new();
-                digest.update(data);
-                vk.verify_digest(digest, &signature)
-                    .map_err(|e| HttpSigError::InvalidSignature(e.to_string()))
-            }
-            Self::Ed25519(pk) => {
-                debug!("Verify Ed25519");
-                let sig = ed25519_compact::Signature::from_slice(signature)
-                    .map_err(|e| HttpSigError::ParseSignatureError(e.to_string()))?;
-                pk.verify(data, &sig)
-                    .map_err(|e| HttpSigError::InvalidSignature(e.to_string()))
-            }
-            #[cfg(feature = "rsa-signature")]
-            Self::RsaV1_5Sha256(pk) => {
-                debug!("Verify RsaV1_5Sha256");
-                let sig = pkcs1v15::Signature::try_from(signature)
-                    .map_err(|e| HttpSigError::ParseSignatureError(e.to_string()))?;
-                pk.verify(data, &sig)
-                    .map_err(|e| HttpSigError::InvalidSignature(e.to_string()))
-            }
-            #[cfg(feature = "rsa-signature")]
-            Self::RsaPssSha512(pk) => {
-                debug!("Verify RsaPssSha512");
-                let sig = pss::Signature::try_from(signature)
-                    .map_err(|e| HttpSigError::ParseSignatureError(e.to_string()))?;
-                pk.verify(data, &sig)
-                    .map_err(|e| HttpSigError::InvalidSignature(e.to_string()))
-            }
             #[cfg(feature = "mldsa-signature")]
             Self::MlDsa44(pk) => {
                 debug!("Verify MlDsa44");
@@ -1594,26 +1063,11 @@ impl super::VerifyingKey for PublicKey {
     }
 
     /// Create a key id by hashing the public key bytes with the given format, then encoding in base64
-    /// - For ECDSA keys, use the uncompressed SEC1 encoding of the public key point as the byte representation.
     /// - For Ed25519 keys, use the raw 32-byte public key.
-    /// - For RSA keys, use the DER encoding of the `RSAPublicKey` structure in PKCS#1 format.
     /// - For ML-DSA keys, use the raw `pkEncode` public key bytes.
     /// - For HAETAE keys, use the raw public key encoding bytes.
     fn key_id_with_format(&self, format: KeyIdFormat) -> String {
         let bytes = match self {
-            Self::EcdsaP256Sha256(vk) => vk.to_encoded_point(true).as_bytes().to_vec(),
-            Self::EcdsaP384Sha384(vk) => vk.to_encoded_point(true).as_bytes().to_vec(),
-            Self::Ed25519(vk) => vk.as_ref().to_vec(),
-            #[cfg(feature = "rsa-signature")]
-            Self::RsaV1_5Sha256(vk) => vk.as_ref().to_pkcs1_der().map_or_else(
-                |_| b"rsa-der-serialization-failed".to_vec(),
-                |der| der.as_bytes().to_vec(),
-            ),
-            #[cfg(feature = "rsa-signature")]
-            Self::RsaPssSha512(vk) => vk.as_ref().to_pkcs1_der().map_or_else(
-                |_| b"rsa-der-serialization-failed".to_vec(),
-                |der| der.as_bytes().to_vec(),
-            ),
             #[cfg(feature = "mldsa-signature")]
             Self::MlDsa44(vk) => vk.encode().to_vec(),
             #[cfg(feature = "mldsa-signature")]
@@ -1633,13 +1087,6 @@ impl super::VerifyingKey for PublicKey {
     /// Get the algorithm name
     fn alg(&self) -> AlgorithmName {
         match self {
-            Self::EcdsaP256Sha256(_) => AlgorithmName::EcdsaP256Sha256,
-            Self::EcdsaP384Sha384(_) => AlgorithmName::EcdsaP384Sha384,
-            Self::Ed25519(_) => AlgorithmName::Ed25519,
-            #[cfg(feature = "rsa-signature")]
-            Self::RsaV1_5Sha256(_) => AlgorithmName::RsaV1_5Sha256,
-            #[cfg(feature = "rsa-signature")]
-            Self::RsaPssSha512(_) => AlgorithmName::RsaPssSha512,
             #[cfg(feature = "mldsa-signature")]
             Self::MlDsa44(_) => AlgorithmName::MlDsa44,
             #[cfg(feature = "mldsa-signature")]
@@ -1658,245 +1105,16 @@ impl super::VerifyingKey for PublicKey {
 
 #[cfg(test)]
 mod tests {
-    use p256::elliptic_curve::group::GroupEncoding;
+
+    use pkcs8::ObjectIdentifier;
+    use sec1::der::AnyRef;
 
     use super::*;
     use std::matches;
 
-    const P256_SECRET_KEY: &str = r"-----BEGIN PRIVATE KEY-----
-MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgv7zxW56ojrWwmSo1
-4uOdbVhUfj9Jd+5aZIB9u8gtWnihRANCAARGYsMe0CT6pIypwRvoJlLNs4+cTh2K
-L7fUNb5i6WbKxkpAoO+6T3pMBG5Yw7+8NuGTvvtrZAXduA2giPxQ8zCf
------END PRIVATE KEY-----
-";
-    const P256_PUBLIC_KEY: &str = r"-----BEGIN PUBLIC KEY-----
-MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAERmLDHtAk+qSMqcEb6CZSzbOPnE4d
-ii+31DW+YulmysZKQKDvuk96TARuWMO/vDbhk777a2QF3bgNoIj8UPMwnw==
------END PUBLIC KEY-----
-";
-    const P384_SECRET_KEY: &str = r"-----BEGIN PRIVATE KEY-----
-MIG2AgEAMBAGByqGSM49AgEGBSuBBAAiBIGeMIGbAgEBBDCPYbeLLlIQKUzVyVGH
-MeuFp/9o2Lr+4GrI3bsbHuViMMceiuM+8xqzFCSm4Ltl5UyhZANiAARKg3yM+Ltx
-n4ZptF3hI6Q167crEtPRklCEsRTyWUqy+VrrnM5LU/+fqxVbyniBZHd4vmQVYtjF
-xsv8P3DpjvpKJZqFfVdIr2ZR+kYDKHwIruIF9fCPawAH2tnbuc3xEzQ=
------END PRIVATE KEY-----
-";
-    const P384_PUBLIC_KEY: &str = r"-----BEGIN PUBLIC KEY-----
-MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAESoN8jPi7cZ+GabRd4SOkNeu3KxLT0ZJQ
-hLEU8llKsvla65zOS1P/n6sVW8p4gWR3eL5kFWLYxcbL/D9w6Y76SiWahX1XSK9m
-UfpGAyh8CK7iBfXwj2sAB9rZ27nN8RM0
------END PUBLIC KEY-----
-";
-
-    const EDDSA_SECRET_KEY: &str = r"-----BEGIN PRIVATE KEY-----
-MC4CAQAwBQYDK2VwBCIEIDSHAE++q1BP7T8tk+mJtS+hLf81B0o6CFyWgucDFN/C
------END PRIVATE KEY-----
-";
-    const EDDSA_PUBLIC_KEY: &str = r"-----BEGIN PUBLIC KEY-----
-MCowBQYDK2VwAyEA1ixMQcxO46PLlgQfYS46ivFd+n0CcDHSKUnuhm3i1O0=
------END PUBLIC KEY-----
-";
-
-    #[cfg(feature = "rsa-signature")]
-    const RSA2048_SECRET_KEY: &str = r"-----BEGIN PRIVATE KEY-----
-MIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQCrjtdIxemmmL9V
-wfp7qqwytfRDZqQM6XNWcAi3x+j5dHFFIKKWQktJ7eCTRYQrBwjQs5sb0ieNUYwQ
-vTIH53z9PqKl1bCIk/6Pago2JNBQAUP9DSs+zcYYC1TYwPM12mxIqz6tHVBabBuG
-49OoqWGgU4J5YkXvjyNFPVK1+dePLalm4/jUJb4VpbppN5NQ9qaqRTB3vQPW9i3D
-uy2hefxh7FGfKx9BwrtKcV4JmjN9IjPpdjZTex/8GF3eIiePkHIJS88w8lkC4F03
-06EuaMRs6KyWpj1aof+LvMG6iIRAigc0K//4tTwfKALRky4tW9JAYe3cFACDulu2
-VXKGatq1AgMBAAECggEAH/cOb9XIci0VwXHSLQag7RXv/Dr8qBc7UUiwpyWNaCVl
-EX9CLAMQKiczZ91VAftejhxY8zcV/YPLODc4QjbEmB76iTGmodwJW0lju7DiS3Xg
-6B5zB1Gp7kL2PSi+aDNZZ7TYicLjfOWVv21lu5BLy2aj8d/4rekapkUFyzhRDLEk
-E9/mvztCrLjLXMS6SFXY/rjfwckBT/tACbmgHInzRcoyX75FYyGtOc3w1S1tXEM8
-7j/7EHZf+mNcHlpV5OMw+StVfl1Qwx8eJ9ZW1TmZEoysRe4zj/ej7+wTBSAC7AoA
-UVB6G8hVU1NP+KD7Z9/6SvfJGvj8yR1HdBE5BZ54JQKBgQDfkpDEH4EH0pRSd867
-nrijAwnqd4xdP11aOwgrrppxavUWAmd3vmki8k4O3ghkz8MtNd+bTcZNKcl4ioS3
-boFA++wZQuzPBu6dbwlM9QX0VyzKAmGITrcnFrxCk3k8d6r9DzTVrzY8oK7nvo+1
-n9QYtlBs/SyJZl4McEOCV0fsowKBgQDEcO6KkwQPt//Qm6Qb1ImrQQ1kgvOu77iG
-R5Gn/FkURJvy+I4g9ANRXmHFTcdMSIS3dzY5Zr4kwa0UYJ/ivQ5QYwzYISiW3kgj
-jmoLhxfWOXaO+vGNBXoZb5JkKrT2pnLlbbeiHaur6jfg20T2w2whts4vJ8aI6V3k
-HagrXuz4xwKBgQDWhMhZFq109w4QTxrTFYmuCAVkr07ETj9hi5DccQ2J1AnUE3x5
-/f7dZEeXpl3BdUSeRboHR0oF0hmZirerVeG5m7+/wWJ9hvY/o0H2UIhlGZxFPKGe
-64B7hiofa2eBqIUtiYC1pAfTho4smMFFkVUuXQiwewBX2hxVrQZpsxu1JwKBgEwH
-fXuqvPase1ks9A5Fa2cZzWoqeNArPdrS1mAS/hMnHsiiRLgiWSpkAilQGiO/KYas
-oBMFXfBx+WAaqacjDugz/eOkqcYCkB8a3pZJmgMyyF08aMLw7LntgdY85T9VWsDL
-fzhCjZADHc9sbjunlTFTRGfh2ChjUhCZHd5zZfo/AoGBANk7kXrHZlAsmEEoeA8R
-yVpIaTIu64SzCsn4lWzh02zuSB20uNzYdNYBkHT/JHMvV4ctxjAXjDWI8aYzHaHY
-KDYy4jUp2TeTPBpqwS24KzFaFx0y2U99TWrzt6sQJr7Y9NlR7S0znc/L7wwFobjr
-XVdlU40OaPP7xs0er/tWVAPY
------END PRIVATE KEY-----";
-
-    #[cfg(feature = "rsa-signature")]
-    const RSA2048_PUBLIC_KEY: &str = r"-----BEGIN PUBLIC KEY-----
-MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAq47XSMXpppi/VcH6e6qs
-MrX0Q2akDOlzVnAIt8fo+XRxRSCilkJLSe3gk0WEKwcI0LObG9InjVGMEL0yB+d8
-/T6ipdWwiJP+j2oKNiTQUAFD/Q0rPs3GGAtU2MDzNdpsSKs+rR1QWmwbhuPTqKlh
-oFOCeWJF748jRT1StfnXjy2pZuP41CW+FaW6aTeTUPamqkUwd70D1vYtw7stoXn8
-YexRnysfQcK7SnFeCZozfSIz6XY2U3sf/Bhd3iInj5ByCUvPMPJZAuBdN9OhLmjE
-bOislqY9WqH/i7zBuoiEQIoHNCv/+LU8HygC0ZMuLVvSQGHt3BQAg7pbtlVyhmra
-tQIDAQAB
------END PUBLIC KEY-----";
-
-    #[test]
-    fn test_from_bytes() {
-        let ed25519_kp = ed25519_compact::KeyPair::from_seed(ed25519_compact::Seed::default());
-        let ed25519_sk = ed25519_kp.sk.seed().to_vec();
-        let ed25519_pk = ed25519_kp.pk.as_ref();
-        let sk = SecretKey::from_bytes(&AlgorithmName::Ed25519, &ed25519_sk).unwrap();
-        assert!(matches!(sk, SecretKey::Ed25519(_)));
-        let pk = PublicKey::from_bytes(&AlgorithmName::Ed25519, ed25519_pk).unwrap();
-        assert!(matches!(pk, PublicKey::Ed25519(_)));
-
-        let mut rng = rand_085::thread_rng();
-        let es256_sk = p256::ecdsa::SigningKey::random(&mut rng);
-        let es256_pk = es256_sk.verifying_key();
-        let sk = SecretKey::from_bytes(
-            &AlgorithmName::EcdsaP256Sha256,
-            es256_sk.to_bytes().as_ref(),
-        )
-        .unwrap();
-        assert!(matches!(sk, SecretKey::EcdsaP256Sha256(_)));
-        let pk_bytes = es256_pk.as_affine().to_bytes();
-        let pk = PublicKey::from_bytes(&AlgorithmName::EcdsaP256Sha256, pk_bytes.as_ref()).unwrap();
-        assert!(matches!(pk, PublicKey::EcdsaP256Sha256(_)));
-    }
-
-    #[test]
-    fn test_from_pem() {
-        let sk = SecretKey::from_pem(&AlgorithmName::EcdsaP256Sha256, P256_SECRET_KEY).unwrap();
-        assert!(matches!(sk, SecretKey::EcdsaP256Sha256(_)));
-        let pk = PublicKey::from_pem(&AlgorithmName::EcdsaP256Sha256, P256_PUBLIC_KEY).unwrap();
-        assert!(matches!(pk, PublicKey::EcdsaP256Sha256(_)));
-
-        let sk = SecretKey::from_pem(&AlgorithmName::EcdsaP384Sha384, P384_SECRET_KEY).unwrap();
-        assert!(matches!(sk, SecretKey::EcdsaP384Sha384(_)));
-        let pk = PublicKey::from_pem(&AlgorithmName::EcdsaP384Sha384, P384_PUBLIC_KEY).unwrap();
-        assert!(matches!(pk, PublicKey::EcdsaP384Sha384(_)));
-
-        let sk = SecretKey::from_pem(&AlgorithmName::Ed25519, EDDSA_SECRET_KEY).unwrap();
-        assert!(matches!(sk, SecretKey::Ed25519(_)));
-        let pk = PublicKey::from_pem(&AlgorithmName::Ed25519, EDDSA_PUBLIC_KEY).unwrap();
-        assert!(matches!(pk, PublicKey::Ed25519(_)));
-    }
-
-    #[cfg(feature = "rsa-signature")]
-    #[test]
-    fn test_from_pem_rsa() {
-        let sk = SecretKey::from_pem(&AlgorithmName::RsaV1_5Sha256, RSA2048_SECRET_KEY).unwrap();
-        assert!(matches!(sk, SecretKey::RsaV1_5Sha256(_)));
-        let pk = PublicKey::from_pem(&AlgorithmName::RsaV1_5Sha256, RSA2048_PUBLIC_KEY).unwrap();
-        assert!(matches!(pk, PublicKey::RsaV1_5Sha256(_)));
-
-        let sk = SecretKey::from_pem(&AlgorithmName::RsaPssSha512, RSA2048_SECRET_KEY).unwrap();
-        assert!(matches!(sk, SecretKey::RsaPssSha512(_)));
-        let pk = PublicKey::from_pem(&AlgorithmName::RsaPssSha512, RSA2048_PUBLIC_KEY).unwrap();
-        assert!(matches!(pk, PublicKey::RsaPssSha512(_)));
-    }
-
-    #[test]
-    fn test_sign_verify() {
-        use super::super::{SigningKey, VerifyingKey};
-        let sk = SecretKey::from_pem(&AlgorithmName::EcdsaP256Sha256, P256_SECRET_KEY).unwrap();
-        let pk = PublicKey::from_pem(&AlgorithmName::EcdsaP256Sha256, P256_PUBLIC_KEY).unwrap();
-        let data = b"hello world";
-        let signature = sk.sign(data).unwrap();
-        pk.verify(data, &signature).unwrap();
-        assert!(pk.verify(b"hello", &signature).is_err());
-
-        let sk = SecretKey::from_pem(&AlgorithmName::EcdsaP384Sha384, P384_SECRET_KEY).unwrap();
-        let pk = PublicKey::from_pem(&AlgorithmName::EcdsaP384Sha384, P384_PUBLIC_KEY).unwrap();
-        let data = b"hello world";
-        let signature = sk.sign(data).unwrap();
-        pk.verify(data, &signature).unwrap();
-        assert!(pk.verify(b"hello", &signature).is_err());
-
-        let sk = SecretKey::from_pem(&AlgorithmName::Ed25519, EDDSA_SECRET_KEY).unwrap();
-        let pk = PublicKey::from_pem(&AlgorithmName::Ed25519, EDDSA_PUBLIC_KEY).unwrap();
-        let data = b"hello world";
-        let signature = sk.sign(data).unwrap();
-        pk.verify(data, &signature).unwrap();
-        assert!(pk.verify(b"hello", &signature).is_err());
-    }
-
-    #[cfg(feature = "rsa-signature")]
-    #[test]
-    fn test_sign_verify_rsa() {
-        use super::super::{SigningKey, VerifyingKey};
-        let sk = SecretKey::from_pem(&AlgorithmName::RsaV1_5Sha256, RSA2048_SECRET_KEY).unwrap();
-        let pk = PublicKey::from_pem(&AlgorithmName::RsaV1_5Sha256, RSA2048_PUBLIC_KEY).unwrap();
-        let data = b"hello world";
-        let signature = sk.sign(data).unwrap();
-        pk.verify(data, &signature).unwrap();
-        assert!(pk.verify(b"hello", &signature).is_err());
-
-        let sk = SecretKey::from_pem(&AlgorithmName::RsaPssSha512, RSA2048_SECRET_KEY).unwrap();
-        let pk = PublicKey::from_pem(&AlgorithmName::RsaPssSha512, RSA2048_PUBLIC_KEY).unwrap();
-        let data = b"hello world";
-        let signature = sk.sign(data).unwrap();
-        pk.verify(data, &signature).unwrap();
-        assert!(pk.verify(b"hello", &signature).is_err());
-    }
-
-    #[test]
-    fn test_kid() -> HttpSigResult<()> {
-        use super::super::{KeyIdFormat, VerifyingKey};
-        let sk = SecretKey::from_pem(&AlgorithmName::EcdsaP256Sha256, P256_SECRET_KEY)?;
-        let pk = PublicKey::from_pem(&AlgorithmName::EcdsaP256Sha256, P256_PUBLIC_KEY)?;
-        assert_eq!(sk.public_key().key_id(), pk.key_id());
-        assert_eq!(pk.key_id(), "k34r3Nqfak67bhJSXTjTRo5tCIr1Bsre1cPoJ3LJ9xE=");
-
-        let sk = SecretKey::from_pem(&AlgorithmName::EcdsaP384Sha384, P384_SECRET_KEY)?;
-        let pk = PublicKey::from_pem(&AlgorithmName::EcdsaP384Sha384, P384_PUBLIC_KEY)?;
-        assert_eq!(sk.public_key().key_id(), pk.key_id());
-        assert_eq!(pk.key_id(), "JluSJKLaQsbGcgg1Ves4FfP/Kf7qS11RT88TvU0eNSo=");
-
-        let sk = SecretKey::from_pem(&AlgorithmName::Ed25519, EDDSA_SECRET_KEY)?;
-        let pk = PublicKey::from_pem(&AlgorithmName::Ed25519, EDDSA_PUBLIC_KEY)?;
-        assert_eq!(sk.public_key().key_id(), pk.key_id());
-        assert_eq!(pk.key_id(), "gjrE7ACMxgzYfFHgabgf4kLTg1eKIdsJ94AiFTFj1is=");
-        assert_eq!(
-            pk.key_id_with_format(KeyIdFormat::Sha3),
-            "T8FkLxHTRe+Ij6dkb3ugMJ48Bdq0ZCVJdSn7pLRvwqw="
-        );
-        assert_eq!(
-            pk.key_id_with_format(KeyIdFormat::Blake3),
-            "0kIGJ4YTDGuK6ExbLO9+t7jqli1HtTi5eLBTBvRD63g="
-        );
-        assert_eq!(
-            sk.key_id_with_format(KeyIdFormat::Blake3),
-            pk.key_id_with_format(KeyIdFormat::Blake3)
-        );
-        Ok(())
-    }
-
-    #[cfg(feature = "rsa-signature")]
-    #[test]
-    fn test_kid_rsa() -> HttpSigResult<()> {
-        use super::super::VerifyingKey;
-        let sk = SecretKey::from_pem(&AlgorithmName::RsaV1_5Sha256, RSA2048_SECRET_KEY)?;
-        let pk = PublicKey::from_pem(&AlgorithmName::RsaV1_5Sha256, RSA2048_PUBLIC_KEY)?;
-        assert_eq!(sk.public_key().key_id(), pk.key_id());
-        assert_eq!(pk.key_id(), "NoJFUyf2XUdhrTK66RlrGEemIlr1tOScYVeNVCv+5Ns=");
-
-        let sk = SecretKey::from_pem(&AlgorithmName::RsaPssSha512, RSA2048_SECRET_KEY)?;
-        let pk = PublicKey::from_pem(&AlgorithmName::RsaPssSha512, RSA2048_PUBLIC_KEY)?;
-        assert_eq!(sk.public_key().key_id(), pk.key_id());
-        assert_eq!(pk.key_id(), "NoJFUyf2XUdhrTK66RlrGEemIlr1tOScYVeNVCv+5Ns="); // same as above nothing changes for RSA
-        Ok(())
-    }
-
     fn all_asymmetric_algs() -> Vec<AlgorithmName> {
-        let mut algs = vec![
-            AlgorithmName::EcdsaP256Sha256,
-            AlgorithmName::EcdsaP384Sha384,
-            AlgorithmName::Ed25519,
-        ];
-        #[cfg(feature = "rsa-signature")]
-        {
-            algs.push(AlgorithmName::RsaV1_5Sha256);
-            algs.push(AlgorithmName::RsaPssSha512);
-        }
+        let mut algs = vec![];
+
         #[cfg(feature = "mldsa-signature")]
         {
             algs.push(AlgorithmName::MlDsa44);
@@ -1914,23 +1132,6 @@ tQIDAQAB
 
     fn keypair_for_test(alg: &AlgorithmName) -> (SecretKey, PublicKey) {
         match alg {
-            AlgorithmName::EcdsaP256Sha256 => (
-                SecretKey::from_pem(alg, P256_SECRET_KEY).unwrap(),
-                PublicKey::from_pem(alg, P256_PUBLIC_KEY).unwrap(),
-            ),
-            AlgorithmName::EcdsaP384Sha384 => (
-                SecretKey::from_pem(alg, P384_SECRET_KEY).unwrap(),
-                PublicKey::from_pem(alg, P384_PUBLIC_KEY).unwrap(),
-            ),
-            AlgorithmName::Ed25519 => (
-                SecretKey::from_pem(alg, EDDSA_SECRET_KEY).unwrap(),
-                PublicKey::from_pem(alg, EDDSA_PUBLIC_KEY).unwrap(),
-            ),
-            #[cfg(feature = "rsa-signature")]
-            AlgorithmName::RsaV1_5Sha256 | AlgorithmName::RsaPssSha512 => (
-                SecretKey::from_pem(alg, RSA2048_SECRET_KEY).unwrap(),
-                PublicKey::from_pem(alg, RSA2048_PUBLIC_KEY).unwrap(),
-            ),
             #[cfg(feature = "mldsa-signature")]
             AlgorithmName::MlDsa44 | AlgorithmName::MlDsa65 | AlgorithmName::MlDsa87 => {
                 let sk = SecretKey::from_bytes(alg, &[0x2a; 32]).unwrap();
@@ -1951,12 +1152,6 @@ tQIDAQAB
 
     fn expected_oid(alg: &AlgorithmName) -> &'static str {
         match alg {
-            AlgorithmName::EcdsaP256Sha256 | AlgorithmName::EcdsaP384Sha384 => algorithm_oids::EC,
-            AlgorithmName::Ed25519 => algorithm_oids::Ed25519,
-            #[cfg(feature = "rsa-signature")]
-            AlgorithmName::RsaV1_5Sha256 | AlgorithmName::RsaPssSha512 => {
-                algorithm_oids::rsaEncryption
-            }
             #[cfg(feature = "mldsa-signature")]
             AlgorithmName::MlDsa44 => algorithm_oids::MlDsa44,
             #[cfg(feature = "mldsa-signature")]
@@ -2046,48 +1241,6 @@ tQIDAQAB
             assert_eq!(spki.algorithm.oid.to_string(), expected_oid(&alg));
 
             match alg {
-                AlgorithmName::EcdsaP256Sha256 | AlgorithmName::EcdsaP384Sha384 => {
-                    let (expected_curve, private_len, point_len) =
-                        if alg == AlgorithmName::EcdsaP256Sha256 {
-                            (params_oids::Secp256r1, 32, 65)
-                        } else {
-                            (params_oids::Secp384r1, 48, 97)
-                        };
-                    assert_eq!(
-                        pki.algorithm.parameters_oid().unwrap().to_string(),
-                        expected_curve
-                    );
-                    assert_eq!(
-                        spki.algorithm.parameters_oid().unwrap().to_string(),
-                        expected_curve
-                    );
-                    let ec_private = sec1::EcPrivateKey::try_from(pki.private_key).unwrap();
-                    assert_eq!(ec_private.private_key.len(), private_len);
-                    let ec_public = ec_private.public_key.unwrap();
-                    assert_eq!(ec_public.len(), point_len);
-                    assert_eq!(ec_public[0], 0x04);
-                    let spki_point = spki.subject_public_key.as_bytes().unwrap();
-                    assert_eq!(spki_point.len(), point_len);
-                    assert_eq!(spki_point[0], 0x04);
-                    assert_eq!(spki.subject_public_key.unused_bits(), 0);
-                }
-                AlgorithmName::Ed25519 => {
-                    assert!(pki.algorithm.parameters.is_none());
-                    assert!(spki.algorithm.parameters.is_none());
-                    let seed = OctetStringRef::from_der(pki.private_key).unwrap();
-                    assert_eq!(seed.as_bytes().len(), 32);
-                    assert_eq!(spki.subject_public_key.as_bytes().unwrap().len(), 32);
-                }
-                #[cfg(feature = "rsa-signature")]
-                AlgorithmName::RsaV1_5Sha256 | AlgorithmName::RsaPssSha512 => {
-                    assert_eq!(pki.algorithm.parameters, Some(AnyRef::NULL));
-                    assert_eq!(spki.algorithm.parameters, Some(AnyRef::NULL));
-                    let rsa_sk = RsaPrivateKey::from_pkcs1_der(pki.private_key).unwrap();
-                    let rsa_pk =
-                        RsaPublicKey::from_pkcs1_der(spki.subject_public_key.as_bytes().unwrap())
-                            .unwrap();
-                    assert_eq!(rsa_sk.to_public_key(), rsa_pk);
-                }
                 #[cfg(feature = "mldsa-signature")]
                 AlgorithmName::MlDsa44 | AlgorithmName::MlDsa65 | AlgorithmName::MlDsa87 => {
                     assert!(pki.algorithm.parameters.is_none());
@@ -2145,109 +1298,6 @@ tQIDAQAB
 
     #[test]
     fn test_exact_parse_errors() {
-        use super::super::VerifyingKey;
-
-        let err = SecretKey::from_pem(&AlgorithmName::Ed25519, P256_PUBLIC_KEY).unwrap_err();
-        assert!(matches!(
-            &err,
-            HttpSigError::ParsePrivateKeyError(message) if message == "Invalid tag"
-        ));
-        assert_eq!(err.to_string(), "Failed to parse private key: Invalid tag");
-
-        let err = PublicKey::from_pem(&AlgorithmName::Ed25519, P256_SECRET_KEY).unwrap_err();
-        assert!(matches!(
-            &err,
-            HttpSigError::ParsePublicKeyError(message) if message == "Invalid tag"
-        ));
-        assert_eq!(err.to_string(), "Failed to parse public key: Invalid tag");
-
-        let err =
-            SecretKey::from_pem(&AlgorithmName::EcdsaP384Sha384, P256_SECRET_KEY).unwrap_err();
-        assert!(matches!(
-            &err,
-            HttpSigError::ParsePrivateKeyError(message) if message == "Algorithm mismatch"
-        ));
-        let err =
-            PublicKey::from_pem(&AlgorithmName::EcdsaP384Sha384, P256_PUBLIC_KEY).unwrap_err();
-        assert!(matches!(
-            &err,
-            HttpSigError::ParsePublicKeyError(message) if message == "Algorithm mismatch"
-        ));
-
-        let unknown_curve = ObjectIdentifier::new_unwrap("1.2.3.4");
-        let err = SecretKey::from_der(
-            &AlgorithmName::EcdsaP256Sha256,
-            &pkcs8_der_with(algorithm_oids::EC, Some(AnyRef::from(&unknown_curve)), b""),
-        )
-        .unwrap_err();
-        assert!(matches!(
-            &err,
-            HttpSigError::ParsePrivateKeyError(message) if message == "Unsupported curve"
-        ));
-        let err = PublicKey::from_der(
-            &AlgorithmName::EcdsaP256Sha256,
-            &spki_der_with(algorithm_oids::EC, Some(AnyRef::from(&unknown_curve)), b""),
-        )
-        .unwrap_err();
-        assert!(matches!(
-            &err,
-            HttpSigError::ParsePublicKeyError(message) if message == "Unsupported curve"
-        ));
-
-        let err = SecretKey::from_der(
-            &AlgorithmName::EcdsaP256Sha256,
-            &pkcs8_der_with("1.2.3.4", None, b""),
-        )
-        .unwrap_err();
-        assert!(matches!(
-            &err,
-            HttpSigError::ParsePrivateKeyError(message) if message == "Unsupported algorithm"
-        ));
-        let err = PublicKey::from_der(
-            &AlgorithmName::EcdsaP256Sha256,
-            &spki_der_with("1.2.3.4", None, b"key"),
-        )
-        .unwrap_err();
-        assert!(matches!(
-            &err,
-            HttpSigError::ParsePublicKeyError(message) if message == "Unsupported algorithm"
-        ));
-
-        let ed_params_sk = pkcs8_der_with(algorithm_oids::Ed25519, Some(AnyRef::NULL), b"");
-        let err = SecretKey::from_der(&AlgorithmName::Ed25519, &ed_params_sk).unwrap_err();
-        assert!(matches!(
-            &err,
-            HttpSigError::ParsePrivateKeyError(message)
-                if message == "Ed25519 AlgorithmIdentifier must not contain parameters"
-        ));
-        let ed_params_pk = spki_der_with(algorithm_oids::Ed25519, Some(AnyRef::NULL), b"key");
-        let err = PublicKey::from_der(&AlgorithmName::Ed25519, &ed_params_pk).unwrap_err();
-        assert!(matches!(
-            &err,
-            HttpSigError::ParsePublicKeyError(message)
-                if message == "Ed25519 AlgorithmIdentifier must not contain parameters"
-        ));
-
-        #[cfg(feature = "rsa-signature")]
-        {
-            let rsa_params_sk = pkcs8_der_with(algorithm_oids::rsaEncryption, None, b"");
-            let err =
-                SecretKey::from_der(&AlgorithmName::RsaV1_5Sha256, &rsa_params_sk).unwrap_err();
-            assert!(matches!(
-                &err,
-                HttpSigError::ParsePrivateKeyError(message)
-                    if message == "RSA AlgorithmIdentifier parameters must be NULL"
-            ));
-            let rsa_params_pk = spki_der_with(algorithm_oids::rsaEncryption, None, b"key");
-            let err =
-                PublicKey::from_der(&AlgorithmName::RsaV1_5Sha256, &rsa_params_pk).unwrap_err();
-            assert!(matches!(
-                &err,
-                HttpSigError::ParsePublicKeyError(message)
-                    if message == "RSA AlgorithmIdentifier parameters must be NULL"
-            ));
-        }
-
         #[cfg(feature = "mldsa-signature")]
         {
             let mldsa_params_sk = pkcs8_der_with(algorithm_oids::MlDsa44, Some(AnyRef::NULL), b"");
@@ -2285,82 +1335,6 @@ tQIDAQAB
                     if message == "HAETAE AlgorithmIdentifier must not contain parameters"
             ));
         }
-
-        let err = PublicKey::from_der(&AlgorithmName::Ed25519, &[0x30, 0x00]).unwrap_err();
-        assert!(matches!(
-            &err,
-            HttpSigError::ParsePublicKeyError(message)
-                if message.starts_with("Error decoding SubjectPublicKeyInfo: ")
-        ));
-
-        let err = SecretKey::from_bytes(&AlgorithmName::EcdsaP256Sha256, &[1u8; 31]).unwrap_err();
-        assert!(matches!(
-            &err,
-            HttpSigError::ParsePrivateKeyError(message)
-                if message == "ECDSA P-256 private key must be 32 bytes, got 31 bytes"
-        ));
-        let err = SecretKey::from_bytes(&AlgorithmName::EcdsaP384Sha384, &[1u8; 49]).unwrap_err();
-        assert!(matches!(
-            &err,
-            HttpSigError::ParsePrivateKeyError(message)
-                if message == "ECDSA P-384 private key must be 48 bytes, got 49 bytes"
-        ));
-        let err = SecretKey::from_bytes(&AlgorithmName::Ed25519, &[0u8; 32]).unwrap_err();
-        assert!(matches!(&err, HttpSigError::ParsePrivateKeyError(_)));
-        assert!(!err.to_string().is_empty());
-
-        let (_, pk) = keypair_for_test(&AlgorithmName::EcdsaP256Sha256);
-        let err = pk.verify(b"data", &[0u8; 1]).unwrap_err();
-        assert!(matches!(&err, HttpSigError::ParseSignatureError(_)));
-        let err = pk.verify(b"data", &[0u8; 64]).unwrap_err();
-        assert!(matches!(err, HttpSigError::ParseSignatureError(_)));
-
-        let SecretKey::EcdsaP256Sha256(ec_sk) = keypair_for_test(&AlgorithmName::EcdsaP256Sha256).0
-        else {
-            unreachable!()
-        };
-        let private_key = ec_sk.to_bytes();
-        let wrong_key = EcSecretKey::<NistP256>::from_slice(&[1u8; 32]).unwrap();
-        let wrong_point = wrong_key.public_key().to_encoded_point(false);
-        let ec_payload = sec1::EcPrivateKey {
-            private_key: &private_key[..],
-            parameters: None,
-            public_key: Some(wrong_point.as_bytes()),
-        }
-        .to_der()
-        .unwrap();
-        let p256_oid = ObjectIdentifier::new_unwrap(params_oids::Secp256r1);
-        let der = pkcs8_der_with(
-            algorithm_oids::EC,
-            Some(AnyRef::from(&p256_oid)),
-            &ec_payload,
-        );
-        let err = SecretKey::from_der(&AlgorithmName::EcdsaP256Sha256, &der).unwrap_err();
-        assert!(matches!(
-            &err,
-            HttpSigError::ParsePrivateKeyError(message)
-                if message == "EC public key in ECPrivateKey does not match its private key"
-        ));
-
-        let p384_oid = ObjectIdentifier::new_unwrap(params_oids::Secp384r1);
-        let ec_payload = sec1::EcPrivateKey {
-            private_key: &private_key[..],
-            parameters: Some(sec1::EcParameters::NamedCurve(p384_oid)),
-            public_key: None,
-        }
-        .to_der()
-        .unwrap();
-        let der = pkcs8_der_with(
-            algorithm_oids::EC,
-            Some(AnyRef::from(&p256_oid)),
-            &ec_payload,
-        );
-        let err = SecretKey::from_der(&AlgorithmName::EcdsaP256Sha256, &der).unwrap_err();
-        assert!(matches!(
-            &err,
-            HttpSigError::ParsePrivateKeyError(message)
-                if message == "EC private key parameters do not match the PKCS#8 curve"
-        ));
 
         let err = HttpSigError::EncodePrivateKeyError("detail".to_string());
         assert_eq!(err.to_string(), "Failed to encode private key: detail");
@@ -2412,31 +1386,6 @@ tQIDAQAB
                 );
             }
         }
-
-        let sk_pem = SecretKey::from_pem(&AlgorithmName::Ed25519, EDDSA_SECRET_KEY)
-            .unwrap()
-            .to_pem()
-            .unwrap();
-        let pk_pem = PublicKey::from_pem(&AlgorithmName::Ed25519, EDDSA_PUBLIC_KEY)
-            .unwrap()
-            .to_pem()
-            .unwrap();
-        let malformed_pems = [
-            String::new(),
-            "not a pem document".to_string(),
-            "-----BEGIN PRIVATE KEY-----\n!!!!\n-----END PRIVATE KEY-----\n".to_string(),
-            "-----BEGIN PRIVATE KEY-----\nAAAA\n".to_string(),
-            "-----BEGIN ENCRYPTED PRIVATE KEY-----\nAAAA\n-----END ENCRYPTED PRIVATE KEY-----\n"
-                .to_string(),
-            sk_pem[..sk_pem.len() / 2].to_string(),
-            pk_pem[..pk_pem.len() / 2].to_string(),
-        ];
-        for pem in &malformed_pems {
-            assert!(SecretKey::from_pem(&AlgorithmName::Ed25519, pem).is_err());
-            assert!(PublicKey::from_pem(&AlgorithmName::Ed25519, pem).is_err());
-        }
-        assert!(SecretKey::from_pem(&AlgorithmName::Ed25519, &pk_pem).is_err());
-        assert!(PublicKey::from_pem(&AlgorithmName::Ed25519, &sk_pem).is_err());
     }
 
     #[cfg(feature = "mldsa-signature")]

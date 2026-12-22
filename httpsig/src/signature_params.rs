@@ -246,7 +246,6 @@ impl TryFrom<&str> for HttpSignatureParams {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::crypto::{KeyIdFormat, SecretKey};
     const EDDSA_SECRET_KEY: &str = r"-----BEGIN PRIVATE KEY-----
 MC4CAQAwBQYDK2VwBCIEIDSHAE++q1BP7T8tk+mJtS+hLf81B0o6CFyWgucDFN/C
 -----END PRIVATE KEY-----
@@ -281,25 +280,6 @@ MCowBQYDK2VwAyEA1ixMQcxO46PLlgQfYS46ivFd+n0CcDHSKUnuhm3i1O0=
         assert!(params.keyid.is_none());
         assert!(params.tag.is_none());
         assert_eq!(params.covered_components.len(), 7);
-    }
-
-    #[test]
-    fn test_set_key_info() {
-        let mut params = HttpSignatureParams::try_new(&build_covered_components()).unwrap();
-        params
-            .set_key_info(&SecretKey::from_pem(&AlgorithmName::Ed25519, EDDSA_SECRET_KEY).unwrap());
-        assert_eq!(params.keyid, Some(EDDSA_KEY_ID.to_string()));
-        assert_eq!(params.alg, Some("ed25519".to_string()));
-
-        params.set_key_info_with_format(
-            &SecretKey::from_pem(&AlgorithmName::Ed25519, EDDSA_SECRET_KEY).unwrap(),
-            KeyIdFormat::Blake3,
-        );
-        assert_eq!(
-            params.keyid,
-            Some("0kIGJ4YTDGuK6ExbLO9+t7jqli1HtTi5eLBTBvRD63g=".to_string())
-        );
-        assert_eq!(params.alg, Some("ed25519".to_string()));
     }
 
     #[test]
